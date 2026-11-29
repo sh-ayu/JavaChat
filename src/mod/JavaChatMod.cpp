@@ -285,7 +285,7 @@ bool JavaChatMod::load() {
     mSelf = ll::mod::NativeMod::current();
     if (!mSelf) return false;
 
-    mShutdown.store(false, std::memory_order_relaxed);
+    mShutdown.store(true, std::memory_order_release);
     std::error_code ec;
     auto            cfgDir = mSelf->getConfigDir();
     auto            modDir = mSelf->getModDir();
@@ -300,7 +300,18 @@ bool JavaChatMod::load() {
         mConfig = loaded.config;
     }
 
-    if (!loaded.existed || loaded.corrupted || loaded.migrated) {
+    if (loaded.readError) {
+        mSelf->getLogger().warn(
+            "JavaChat: could not read config {} ({}); using defaults in memory without overwriting file",
+            mConfigPath.string(),
+            loaded.warning
+        );
+    } else if (loaded.corrupted && !loaded.backupSucceeded) {
+        mSelf->getLogger().warn(
+            "JavaChat: corrupt config ({}) could not be backed up; keeping original file untouched and using defaults in memory",
+            loaded.warning
+        );
+    } else if (!loaded.existed || loaded.corrupted || loaded.migrated) {
         if (loaded.corrupted) {
             mSelf->getLogger().warn(
                 "JavaChat: corrupt config backed up ({}); writing defaults to {}",
@@ -319,7 +330,7 @@ bool JavaChatMod::load() {
             mSelf->getLogger().warn("JavaChat: could not write config to {}", mConfigPath.string());
         }
     }
-    if (!loaded.corrupted && !loaded.warning.empty()) {
+    if (!loaded.readError && !loaded.corrupted && !loaded.warning.empty()) {
         mSelf->getLogger().warn("JavaChat: config warnings: {}", loaded.warning);
     }
 
@@ -345,7 +356,7 @@ bool JavaChatMod::load() {
 
 bool JavaChatMod::enable() {
     if (!mSelf) return false;
-    mShutdown.store(false, std::memory_order_relaxed);
+    mShutdown.store(false, std::memory_order_release);
 
     ChatConfig cfgCopy;
     {
@@ -1693,6 +1704,10 @@ void JavaChatMod::clearHistory() {
 
 bool JavaChatMod::reloadConfig(std::string& messageOut) {
     auto loaded = loadConfigFile(mConfigPath);
+    if (loaded.readError) {
+        messageOut = "JavaChat: failed to read config.json (" + loaded.warning + "); kept current settings";
+        return false;
+    }
     if (!loaded.existed) {
         messageOut = "JavaChat: config.json not found (" + mConfigPath.string() + ")";
         return false;

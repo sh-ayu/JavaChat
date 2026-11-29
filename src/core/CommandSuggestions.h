@@ -149,6 +149,7 @@ private:
     int                             mScrollOffset  = 0;
 
     std::vector<std::string>        mLastRawItems;
+    std::string                     mLastRawPrefix;
     int                             mLastRawArgIndex   = -1;
     size_t                          mLastRawTokenStart = 0;
     bool                            mLastRawIsSlash    = false;

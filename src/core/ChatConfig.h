@@ -42,9 +42,11 @@ struct ChatConfig {
 
 struct ConfigLoadResult {
     ChatConfig  config;
-    bool        existed   = false;
-    bool        corrupted = false;
-    bool        migrated  = false;
+    bool        existed         = false;
+    bool        corrupted       = false;
+    bool        migrated        = false;
+    bool        readError       = false;
+    bool        backupSucceeded = false;
     std::string warning;
 };
 

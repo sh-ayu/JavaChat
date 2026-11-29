@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -9,7 +11,7 @@ namespace javachat {
 
 // Optional runtime integration with the ChatHeads mod (github.com/sh-ayu/ChatHeads).
 // No link-time dependency: ChatHeads.dll is discovered with GetModuleHandle/GetProcAddress.
-// Client/UI thread only.
+// Binding is thread-safe (called from both render and command threads).
 class ChatHeadsBridge {
 public:
     static ChatHeadsBridge& instance() noexcept;
@@ -28,14 +30,15 @@ private:
     ChatHeadsBridge() = default;
     bool bind() noexcept;
 
-    void*     mModule        = nullptr;
-    bool      mBound         = false;
-    long long mNextProbeMs   = 0;
-    void*     mIsEnabled     = nullptr;
-    void*     mResolve       = nullptr;
-    void*     mDraw          = nullptr;
-    void*     mHeadSize      = nullptr;
-    void*     mHeadGap       = nullptr;
+    std::mutex        mBindMutex;
+    std::atomic<bool> mBound{false};
+    void*             mModule      = nullptr;
+    long long         mNextProbeMs = 0;
+    void*             mIsEnabled   = nullptr;
+    void*             mResolve     = nullptr;
+    void*             mDraw        = nullptr;
+    void*             mHeadSize    = nullptr;
+    void*             mHeadGap     = nullptr;
 };
 
 } // namespace javachat

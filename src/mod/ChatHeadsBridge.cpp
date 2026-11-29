@@ -34,7 +34,10 @@ ChatHeadsBridge& ChatHeadsBridge::instance() noexcept {
 }
 
 bool ChatHeadsBridge::bind() noexcept {
-    if (mBound) return true;
+    if (mBound.load(std::memory_order_acquire)) return true;
+    std::lock_guard lock(mBindMutex);
+    if (mBound.load(std::memory_order_relaxed)) return true;
+
     long long const t = nowMs();
     if (t < mNextProbeMs) return false;
     mNextProbeMs = t + kProbeIntervalMs;
@@ -61,7 +64,7 @@ bool ChatHeadsBridge::bind() noexcept {
         return false;
     }
     mModule = mod;
-    mBound  = true;
+    mBound.store(true, std::memory_order_release);
     return true;
 }
 
@@ -107,18 +110,18 @@ bool ChatHeadsBridge::draw(
     float                     size,
     float                     alpha
 ) noexcept {
-    if (key.empty() || !mBound) return false;
+    if (key.empty() || !mBound.load(std::memory_order_acquire)) return false;
     return as<ChatHeads_DrawHead_t>(mDraw)(&ctx, key.data(), key.size(), x, y, size, alpha) != 0;
 }
 
 float ChatHeadsBridge::headSize() noexcept {
-    if (!mBound) return 8.0f;
+    if (!mBound.load(std::memory_order_acquire)) return 8.0f;
     float v = as<ChatHeads_HeadSize_t>(mHeadSize)();
     return std::isfinite(v) ? std::clamp(v, 4.0f, 32.0f) : 8.0f;
 }
 
 float ChatHeadsBridge::headGap() noexcept {
-    if (!mBound) return 2.0f;
+    if (!mBound.load(std::memory_order_acquire)) return 2.0f;
     float v = as<ChatHeads_HeadGap_t>(mHeadGap)();
     return std::isfinite(v) ? std::clamp(v, 0.0f, 16.0f) : 2.0f;
 }

@@ -61,27 +61,37 @@ uint32_t nextUtf8Codepoint(std::string_view s, size_t& pos) noexcept {
         ++pos;
         return b0;
     }
-    if ((b0 & 0xE0) == 0xC0 && pos + 1 < s.size()) {
+    size_t const rem = s.size() - pos;
+    if ((b0 & 0xE0) == 0xC0 && rem >= 2) {
         unsigned char b1 = static_cast<unsigned char>(s[pos + 1]);
         if ((b1 & 0xC0) == 0x80) {
-            pos += 2;
-            return ((uint32_t(b0 & 0x1F) << 6) | uint32_t(b1 & 0x3F));
+            uint32_t cp = (uint32_t(b0 & 0x1F) << 6) | uint32_t(b1 & 0x3F);
+            if (cp >= 0x80) {
+                pos += 2;
+                return cp;
+            }
         }
-    } else if ((b0 & 0xF0) == 0xE0 && pos + 2 < s.size()) {
+    } else if ((b0 & 0xF0) == 0xE0 && rem >= 3) {
         unsigned char b1 = static_cast<unsigned char>(s[pos + 1]);
         unsigned char b2 = static_cast<unsigned char>(s[pos + 2]);
         if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
-            pos += 3;
-            return ((uint32_t(b0 & 0x0F) << 12) | (uint32_t(b1 & 0x3F) << 6) | uint32_t(b2 & 0x3F));
+            uint32_t cp = (uint32_t(b0 & 0x0F) << 12) | (uint32_t(b1 & 0x3F) << 6) | uint32_t(b2 & 0x3F);
+            if (cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                pos += 3;
+                return cp;
+            }
         }
-    } else if ((b0 & 0xF8) == 0xF0 && pos + 3 < s.size()) {
+    } else if ((b0 & 0xF8) == 0xF0 && rem >= 4) {
         unsigned char b1 = static_cast<unsigned char>(s[pos + 1]);
         unsigned char b2 = static_cast<unsigned char>(s[pos + 2]);
         unsigned char b3 = static_cast<unsigned char>(s[pos + 3]);
         if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
-            pos += 4;
-            return ((uint32_t(b0 & 0x07) << 18) | (uint32_t(b1 & 0x3F) << 12) | (uint32_t(b2 & 0x3F) << 6)
-                    | uint32_t(b3 & 0x3F));
+            uint32_t cp = (uint32_t(b0 & 0x07) << 18) | (uint32_t(b1 & 0x3F) << 12) | (uint32_t(b2 & 0x3F) << 6)
+                        | uint32_t(b3 & 0x3F);
+            if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                pos += 4;
+                return cp;
+            }
         }
     }
     ++pos;
@@ -89,11 +99,14 @@ uint32_t nextUtf8Codepoint(std::string_view s, size_t& pos) noexcept {
 }
 
 bool isSectionCodeAt(std::string_view s, size_t pos, size_t& seqLen, char& codeOut) noexcept {
-    if (pos + 2 < s.size() && static_cast<unsigned char>(s[pos]) == 0xC2
+    if (pos <= s.size() && s.size() - pos >= 3 && static_cast<unsigned char>(s[pos]) == 0xC2
         && static_cast<unsigned char>(s[pos + 1]) == 0xA7) {
-        seqLen  = 3;
-        codeOut = s[pos + 2];
-        return true;
+        unsigned char const code = static_cast<unsigned char>(s[pos + 2]);
+        if ((code >= '0' && code <= '9') || (code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z')) {
+            seqLen  = 3;
+            codeOut = static_cast<char>(code);
+            return true;
+        }
     }
     return false;
 }
@@ -285,20 +298,20 @@ std::string highlightFormattedMatches(
     return out;
 }
 
-std::optional<std::string> extractFirstUrl(std::string_view text) {
-    std::string clean = stripFormatting(text);
-    size_t      pos   = 0;
+std::vector<UrlSpan> extractUrlsWithSpans(std::string_view clean) {
+    std::vector<UrlSpan> out;
+    size_t               pos = 0;
     while (pos < clean.size()) {
         size_t h1 = clean.find("https://", pos);
         size_t h2 = clean.find("http://", pos);
         size_t p  = std::min(h1, h2);
-        if (p == std::string::npos) return std::nullopt;
+        if (p == std::string_view::npos) break;
 
         size_t end = p;
         while (end < clean.size() && isUrlChar(static_cast<unsigned char>(clean[end]))) {
             ++end;
         }
-        std::string url = clean.substr(p, end - p);
+        std::string url(clean.substr(p, end - p));
         // Trim trailing punctuation commonly attached to URLs in prose.
         while (!url.empty()) {
             char back = url.back();
@@ -316,21 +329,29 @@ std::optional<std::string> extractFirstUrl(std::string_view text) {
             if (!trim) break;
             url.pop_back();
         }
-        size_t schemeEnd = url.find("://");
+        size_t           schemeEnd     = url.find("://");
         constexpr size_t kMaxUrlLength = 2048;
         if (schemeEnd != std::string::npos && url.size() > schemeEnd + 3 && url.size() <= kMaxUrlLength) {
             std::string_view rest      = std::string_view(url).substr(schemeEnd + 3);
             size_t const     pathStart = rest.find_first_of("/?#");
             std::string_view authority = (pathStart == std::string_view::npos) ? rest : rest.substr(0, pathStart);
             if (!authority.empty() && authority.find('@') == std::string_view::npos
-                && authority.find('.') != std::string_view::npos
-                && authority.front() != '.' && authority.back() != '.') {
-                return url;
+                && authority.find('.') != std::string_view::npos && authority.front() != '.'
+                && authority.back() != '.') {
+                size_t const trimmedEnd = p + url.size();
+                out.push_back(UrlSpan{p, trimmedEnd, std::move(url)});
             }
         }
         pos = std::max(end, p + 7);
     }
-    return std::nullopt;
+    return out;
+}
+
+std::optional<std::string> extractFirstUrl(std::string_view text) {
+    std::string clean = stripFormatting(text);
+    auto        urls  = extractUrlsWithSpans(clean);
+    if (urls.empty()) return std::nullopt;
+    return std::move(urls.front().url);
 }
 
 float estimateTextWidth(std::string_view text, float fontScale) noexcept {

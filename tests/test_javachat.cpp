@@ -1262,6 +1262,196 @@ void testChatHeadsIndentAndResolver() {
     CHECK(defaults.chatHeads == true);
 }
 
+void testReviewRegressionFixes() {
+    using namespace javachat;
+
+    // H2 & L1: multiple corrupt backups do not overwrite each other; oversized config reports readError.
+    {
+        auto tmpDir = std::filesystem::temp_directory_path() / "javachat_test_reg";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+        std::filesystem::create_directories(tmpDir, ec);
+        auto cfgPath = tmpDir / "config.json";
+        {
+            std::ofstream ofs(cfgPath, std::ios::binary | std::ios::trunc);
+            ofs << "{broken1";
+        }
+        auto c1 = loadConfigFile(cfgPath);
+        CHECK(c1.existed && c1.corrupted && c1.backupSucceeded && !c1.readError);
+        {
+            std::ofstream ofs(cfgPath, std::ios::binary | std::ios::trunc);
+            ofs << "{broken2";
+        }
+        auto c2 = loadConfigFile(cfgPath);
+        CHECK(c2.existed && c2.corrupted && c2.backupSucceeded && !c2.readError);
+        int backupCount = 0;
+        for (auto const& e : std::filesystem::directory_iterator(tmpDir)) {
+            if (e.path().filename().string().find(".corrupt-") != std::string::npos) ++backupCount;
+        }
+        CHECK(backupCount == 2);
+
+        // Oversized (> 1MB) file triggers readError instead of silent default fallback
+        {
+            std::ofstream ofs(cfgPath, std::ios::binary | std::ios::trunc);
+            std::string   big(1024 * 1024 + 16, ' ');
+            ofs.write(big.data(), static_cast<std::streamsize>(big.size()));
+        }
+        auto bigRes = loadConfigFile(cfgPath);
+        CHECK(bigRes.existed && bigRes.readError && !bigRes.corrupted);
+        std::filesystem::remove_all(tmpDir, ec);
+    }
+
+    // H4: manual scroll followed immediately by new message preserves manual scroll; compactDuplicates keeps anchor.
+    {
+        ChatConfig cfg;
+        cfg.width              = 120.0f;
+        cfg.openHeight         = 40.0f; // 4 lines at lineH=10
+        cfg.lineSpacing        = 1.0f;
+        cfg.compactDuplicates  = true;
+        cfg.maxHistoryMessages = 100;
+        TextMeasureFn mono     = [](std::string_view sv) -> float {
+            return static_cast<float>(stripFormatting(sv).size()) * 10.0f;
+        };
+
+        ChatHistory h;
+        for (int i = 0; i < 8; ++i) {
+            h.pushMessage("m" + std::to_string(i), static_cast<double>(i), cfg);
+        }
+        (void)h.buildView(640.0f, 360.0f, true, 10.0, cfg, mono);
+        h.scrollBy(1);
+        auto v1 = h.buildView(640.0f, 360.0f, true, 10.0, cfg, mono);
+        CHECK(v1.lines.back().text == "m6");
+
+        // User scrolls up 2 more lines, then a new message arrives BEFORE the next buildView.
+        h.scrollBy(2);
+        h.pushMessage("m8", 11.0, cfg);
+        auto v2 = h.buildView(640.0f, 360.0f, true, 11.0, cfg, mono);
+        CHECK(v2.lines.back().text == "m4"); // must NOT snap back to m6!
+
+        // Duplicate compaction that adds a wrapped line ("[x2]") keeps the current anchor locked.
+        ChatHistory hDup;
+        for (int i = 0; i < 6; ++i) {
+            hDup.pushMessage("row" + std::to_string(i), static_cast<double>(i), cfg);
+        }
+        // Width allows 10 chars (108px / 10px = 10 chars). 10-char message fits 1 line, with " [x2]" wraps to 2 lines.
+        hDup.pushMessage("0123456789", 7.0, cfg);
+        (void)hDup.buildView(640.0f, 360.0f, true, 8.0, cfg, mono);
+        hDup.scrollBy(2);
+        auto beforeDup = hDup.buildView(640.0f, 360.0f, true, 8.0, cfg, mono);
+        std::string const anchoredBottom = beforeDup.lines.back().text;
+        hDup.pushMessage("0123456789", 9.0, cfg); // repeatCount=2 -> wraps to 2 lines
+        auto afterDup = hDup.buildView(640.0f, 360.0f, true, 9.0, cfg, mono);
+        CHECK(afterDup.lines.back().text == anchoredBottom);
+    }
+
+    // H5: hard-wrapped URL must never open a truncated bogus domain like "https://example.co".
+    {
+        ChatConfig cfg;
+        cfg.width             = 120.0f; // textMaxW = 108 -> 18 chars at 6px/char
+        cfg.openHeight        = 100.0f;
+        cfg.compactDuplicates = false;
+        TextMeasureFn mono6   = [](std::string_view sv) -> float {
+            return static_cast<float>(stripFormatting(sv).size()) * 6.0f;
+        };
+        ChatHistory h;
+        h.pushMessage("https://example.com/very/long/path", 1.0, cfg);
+        auto view = h.buildView(640.0f, 360.0f, true, 2.0, cfg, mono6);
+        CHECK(view.lines.size() == 2);
+        CHECK(view.lines[0].text == "https://example.co");
+        CHECK(view.lines[0].lineUrl.has_value());
+        CHECK(*view.lines[0].lineUrl == "https://example.com/very/long/path");
+        CHECK(view.lines[1].lineUrl.has_value());
+        CHECK(*view.lines[1].lineUrl == "https://example.com/very/long/path");
+    }
+
+    // L5: scrollbar clamp with trackH < 10px & scrollBy signed overflow safety.
+    {
+        ChatConfig cfg;
+        cfg.width       = 200.0f;
+        cfg.openHeight  = 9.0f; // 1 line -> trackH = 9.0f < 10.0f
+        cfg.lineSpacing = 0.0f;
+        cfg.fontScale   = 1.0f;
+        ChatHistory h;
+        h.pushMessage("one", 1.0, cfg);
+        h.pushMessage("two", 2.0, cfg);
+        TextMeasureFn mono = [](std::string_view sv) -> float { return float(sv.size()) * 6.0f; };
+        auto          v    = h.buildView(640.0f, 360.0f, true, 3.0, cfg, mono);
+        CHECK(v.showScrollbar);
+        CHECK(v.scrollbarThumbRect.height() <= v.scrollbarTrackRect.height() + 0.01f);
+        h.scrollBy(2000000000);
+        h.scrollBy(2000000000);
+        CHECK(h.scrollOffset() > 0);
+    }
+
+    // L7: duplicate compaction must not merge different messageType entries when headKey is empty.
+    {
+        ChatConfig  cfg;
+        ChatHistory h;
+        h.pushMessage("same text", 1.0, cfg, 1, {}, "");
+        h.pushMessage("same text", 2.0, cfg, 4, {}, "");
+        CHECK(h.size() == 2);
+        h.pushMessage("same text", 3.0, cfg, 4, {}, "");
+        CHECK(h.size() == 2);
+        CHECK(h.entries().back().repeatCount == 2);
+    }
+
+    // M4: quoted colons and selector delimiters inside quotes must not split replacement span.
+    {
+        CHECK(applySuggestionToInput(R"(/say "a:b)", R"("alice")") == R"(/say "alice")");
+        CHECK(applySuggestionToInput(R"(/say "a=b)", R"("alice")") == R"(/say "alice")");
+        CHECK(applySuggestionToInput(R"(/tp @e[name="a:b)", R"("a:b")") == R"(/tp @e[name="a:b")");
+    }
+
+    // M5: switching command name while intellisensePending must discard stale candidates from prior command.
+    {
+        CommandSuggestionState st;
+        st.syncFromBedrock("/give a", {"apple", "acacia_boat"}, false);
+        CHECK(st.items().size() == 2);
+        st.syncFromBedrock("/kill a", {"apple", "acacia_boat"}, true);
+        CHECK(st.items().empty());
+    }
+
+    // M6 & M7: § + multibyte/newline safety, suggestion single-line, clipboard invalid UTF-8, strict UTF-8 decoder.
+    {
+        CHECK(stripFormatting("\xC2\xA7" "あ") == "\xC2\xA7" "あ");
+        CHECK(stripFormatting("\xC2\xA7\nA") == "\xC2\xA7\nA");
+        CHECK(extractSuggestionToken("cmd\nnext - desc") == "cmd next");
+        CHECK(sanitizeClipboardForChat(std::string_view("ok\xFF\xFE" "end", 7)) == "okend");
+
+        // Overlong 2-byte (C0 AF), UTF-16 surrogate (ED A0 80), >U+10FFFF (F4 90 80 80) -> U+FFFD
+        size_t p1 = 0;
+        CHECK(nextUtf8Codepoint(std::string_view("\xC0\xAF", 2), p1) == 0xFFFD && p1 == 1);
+        size_t p2 = 0;
+        CHECK(nextUtf8Codepoint(std::string_view("\xED\xA0\x80", 3), p2) == 0xFFFD && p2 == 1);
+        size_t p3 = 0;
+        CHECK(nextUtf8Codepoint(std::string_view("\xF4\x90\x80\x80", 4), p3) == 0xFFFD && p3 == 1);
+    }
+
+    // L6: Ctrl+Backspace on "aー" must actually delete 'ー' instead of returning unchanged.
+    {
+        auto r = deletePreviousWordUtf8("aー", -1);
+        CHECK(r.changed && r.newText == "a" && r.newCaretCodepoint == 1);
+    }
+
+    // L8: single-item Tab must not lock Tab-cycling; click during Tab-cycling must apply to base input.
+    {
+        CommandSuggestionState st1;
+        st1.syncFromBedrock("/gi", {"give"}, false);
+        auto t = st1.applyByTab(+1);
+        CHECK(t.has_value() && t->newText == "/give" && t->refreshIntellisense);
+        // Subsequent Bedrock sync for the same text must not be suppressed by stale mTabCycling.
+        st1.syncFromBedrock("/give", {"@a", "@s"}, false);
+        CHECK(st1.items().size() == 2 && st1.items()[0] == "@a");
+
+        CommandSuggestionState st2;
+        st2.syncFromBedrock("/give @s ", {"minecraft:diamond", "stone"}, false);
+        auto c1 = st2.applyByTab(+1);
+        CHECK(c1.has_value() && c1->newText == "/give @s minecraft:diamond");
+        auto clicked = st2.applyByClick(1);
+        CHECK(clicked.has_value() && clicked->newText == "/give @s stone");
+    }
+}
+
 int main() {
     testConfigParseAndRoundTrip();
     testConfigFileSaveLoadAndCorruptBackup();
@@ -1281,6 +1471,7 @@ int main() {
     testWordDeletionUtf8();
     testSearchFilterAndHighlight();
     testChatHeadsIndentAndResolver();
+    testReviewRegressionFixes();
 
     std::cout << "==== " << gPassed << " passed, " << gFailed << " failed ====\n";
     return gFailed == 0 ? 0 : 1;

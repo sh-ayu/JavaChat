@@ -1,6 +1,7 @@
 #include "core/ChatConfig.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -13,6 +14,13 @@
 #include <sstream>
 #include <system_error>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace javachat {
 namespace {
@@ -544,6 +552,7 @@ std::string serializeConfigJson(ChatConfig const& rawCfg) {
     auto b = [](bool v) { return v ? "true" : "false"; };
 
     std::ostringstream oss;
+    oss.imbue(std::locale::classic());
     oss << "{\n"
         << "  \"version\": " << cfg.version << ",\n"
         << "  \"enabled\": " << b(cfg.enabled) << ",\n"
@@ -580,17 +589,47 @@ std::string serializeConfigJson(ChatConfig const& rawCfg) {
 ConfigLoadResult loadConfigFile(std::filesystem::path const& path) {
     ConfigLoadResult res;
     std::error_code  ec;
-    if (!std::filesystem::exists(path, ec) || ec) {
+    bool const       exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        res.readError = true;
+        res.warning   = "failed to stat config file: " + ec.message();
+        return res;
+    }
+    if (!exists) {
         return res;
     }
     res.existed = true;
 
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs) {
-        res.warning = "failed to open config file for reading";
+    constexpr uintmax_t kMaxConfigFileBytes = 1024ull * 1024ull;
+    auto const          fileSize            = std::filesystem::file_size(path, ec);
+    if (ec) {
+        res.readError = true;
+        res.warning   = "failed to query config file size: " + ec.message();
         return res;
     }
-    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    if (fileSize > kMaxConfigFileBytes) {
+        res.readError = true;
+        res.warning   = "config file exceeds 1 MB safety limit";
+        return res;
+    }
+
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) {
+        res.readError = true;
+        res.warning   = "failed to open config file for reading";
+        return res;
+    }
+    std::string content;
+    content.resize(static_cast<size_t>(fileSize));
+    if (fileSize > 0) {
+        ifs.read(content.data(), static_cast<std::streamsize>(fileSize));
+        if (ifs.bad()) {
+            res.readError = true;
+            res.warning   = "I/O error while reading config file";
+            return res;
+        }
+        content.resize(static_cast<size_t>(ifs.gcount()));
+    }
     ifs.close();
 
     ChatConfig  parsed;
@@ -598,13 +637,30 @@ ConfigLoadResult loadConfigFile(std::filesystem::path const& path) {
     if (!parseConfigJson(content, parsed, &warn, &res.migrated)) {
         res.corrupted = true;
         res.warning   = warn.empty() ? "malformed JSON" : warn;
-        auto stamp    = std::chrono::duration_cast<std::chrono::seconds>(
-                         std::chrono::system_clock::now().time_since_epoch()
+        auto stampMs  = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch()
         )
-                         .count();
-        auto backup = path;
-        backup += ".corrupt-" + std::to_string(stamp);
-        std::filesystem::copy_file(path, backup, std::filesystem::copy_options::overwrite_existing, ec);
+                            .count();
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            auto backup = path;
+            backup += ".corrupt-" + std::to_string(stampMs);
+            if (attempt > 0) {
+                backup += "-" + std::to_string(attempt);
+            }
+            std::error_code exEc;
+            if (std::filesystem::exists(backup, exEc)) {
+                continue;
+            }
+            std::error_code cpEc;
+            if (std::filesystem::copy_file(path, backup, std::filesystem::copy_options::none, cpEc) && !cpEc) {
+                res.backupSucceeded = true;
+                break;
+            }
+            if (cpEc == std::errc::file_exists) {
+                continue;
+            }
+            break;
+        }
         return res;
     }
     res.config  = parsed;
@@ -619,24 +675,52 @@ bool saveConfigFile(std::filesystem::path const& path, ChatConfig const& cfg) {
         if (ec) return false;
     }
     std::string text = serializeConfigJson(cfg);
-    auto        tmp  = path;
-    tmp += ".tmp";
+
+    static std::atomic<uint64_t> sTmpSeq{0};
+    uint64_t const               seq = sTmpSeq.fetch_add(1, std::memory_order_relaxed) + 1;
+#ifdef _WIN32
+    unsigned long const pid = static_cast<unsigned long>(GetCurrentProcessId());
+#else
+    unsigned long const pid = 0;
+#endif
+    auto tmp = path;
+    tmp += ".tmp." + std::to_string(pid) + "." + std::to_string(seq);
+
     {
         std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
         if (!ofs) return false;
         ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
         ofs.flush();
-        if (!ofs.good()) return false;
+        if (!ofs.good()) {
+            ofs.close();
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+        ofs.close();
+        if (ofs.fail()) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        // Fallback for Windows when target already exists.
-        std::error_code ec2;
-        std::filesystem::copy_file(tmp, path, std::filesystem::copy_options::overwrite_existing, ec2);
+
+#ifdef _WIN32
+    if (!MoveFileExW(
+            tmp.c_str(),
+            path.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        )) {
         std::filesystem::remove(tmp, ec);
-        return !ec2;
+        return false;
     }
     return true;
+#else
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    return true;
+#endif
 }
 
 } // namespace javachat

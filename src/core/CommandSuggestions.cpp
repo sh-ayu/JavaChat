@@ -151,8 +151,11 @@ bool matchesWordTargetClass(WordCharClass target, uint32_t cp) noexcept {
 } // namespace
 
 std::string extractSuggestionToken(std::string_view rawBedrockText) {
-    std::string      stripped = stripFormatting(rawBedrockText);
-    std::string_view sv       = trimAsciiWs(stripped);
+    std::string stripped = stripFormatting(rawBedrockText);
+    for (char& c : stripped) {
+        if (c == '\n' || c == '\r') c = ' ';
+    }
+    std::string_view sv = trimAsciiWs(stripped);
     if (sv.empty()) return {};
 
     // Find the first " - " outside quotes (Bedrock appends " - <command description>").
@@ -247,16 +250,36 @@ size_t findSubTokenStart(
         return s.find_first_of("[{,=") != std::string_view::npos;
     };
 
-    if (hasSelectorDelim(cur) && !hasSelectorDelim(suggestionToken)) {
-        size_t pos = cur.find_last_of("[{,=");
-        if (pos != std::string_view::npos) {
-            return span.startByte + pos + 1;
+    size_t lastSelectorPos = std::string_view::npos;
+    size_t lastColonPos    = std::string_view::npos;
+    bool   inQuotes        = false;
+    for (size_t i = 0; i < cur.size(); ++i) {
+        char const c = cur[i];
+        if (inQuotes) {
+            if (c == '\\' && i + 1 < cur.size()) {
+                ++i;
+                continue;
+            }
+            if (c == '"') {
+                inQuotes = false;
+            }
+        } else {
+            if (c == '"') {
+                inQuotes = true;
+            } else if (c == '[' || c == '{' || c == ',' || c == '=') {
+                lastSelectorPos = i;
+            } else if (c == ':') {
+                lastColonPos = i;
+            }
         }
     }
 
-    size_t colonPos = cur.rfind(':');
-    if (colonPos != std::string_view::npos && suggestionToken.find(':') == std::string_view::npos) {
-        return span.startByte + colonPos + 1;
+    if (lastSelectorPos != std::string_view::npos && !hasSelectorDelim(suggestionToken)) {
+        return span.startByte + lastSelectorPos + 1;
+    }
+
+    if (lastColonPos != std::string_view::npos && suggestionToken.find(':') == std::string_view::npos) {
+        return span.startByte + lastColonPos + 1;
     }
 
     return span.startByte;
@@ -341,8 +364,17 @@ WordDeleteResult deletePreviousWordUtf8(std::string_view text, int caretCodepoin
         while (probe > 1 && isProlongedSoundMark(cps[probe - 1].cp)) {
             --probe;
         }
-        WordCharClass const targetClass = classifyWordCodepoint(cps[probe - 1].cp);
+        WordCharClass targetClass = classifyWordCodepoint(cps[delStart - 1].cp);
+        if (probe < delStart) {
+            WordCharClass const probedClass = classifyWordCodepoint(cps[probe - 1].cp);
+            if (probedClass == WordCharClass::Hiragana || probedClass == WordCharClass::Katakana) {
+                targetClass = probedClass;
+            }
+        }
         while (delStart > 0 && matchesWordTargetClass(targetClass, cps[delStart - 1].cp)) {
+            --delStart;
+        }
+        if (delStart == caret && delStart > 0) {
             --delStart;
         }
     }
@@ -381,6 +413,8 @@ std::string sanitizeClipboardForChat(std::string_view raw, size_t maxCodepoints)
             out.push_back(' ');
             ++emittedCps;
         } else if (cp < 0x20 || cp == 0x7F) {
+            continue;
+        } else if (cp == 0xFFFD && raw.substr(start, pos - start) != "\xEF\xBF\xBD") {
             continue;
         } else {
             out.append(raw.substr(start, pos - start));
@@ -497,6 +531,7 @@ void CommandSuggestionState::reset() noexcept {
     mSelectedIndex = 0;
     mScrollOffset  = 0;
     mLastRawItems.clear();
+    mLastRawPrefix.clear();
     mLastRawArgIndex   = -1;
     mLastRawTokenStart = 0;
     mLastRawIsSlash    = false;
@@ -565,6 +600,7 @@ void CommandSuggestionState::syncFromBedrock(
 
     if (!isStalePending) {
         mLastRawItems      = rawItems;
+        mLastRawPrefix.assign(currentInput.substr(0, curSpan.startByte));
         mLastRawArgIndex   = curSpan.argIndex;
         mLastRawTokenStart = curSpan.startByte;
         mLastRawIsSlash    = curSpan.isSlashCommand;
@@ -584,7 +620,8 @@ void CommandSuggestionState::syncFromBedrock(
     } else {
         bool const sameSlot = (curSpan.isSlashCommand == mLastRawIsSlash)
                            && (curSpan.argIndex == mLastRawArgIndex)
-                           && (curSpan.startByte == mLastRawTokenStart);
+                           && (curSpan.startByte == mLastRawTokenStart)
+                           && (currentInput.substr(0, curSpan.startByte) == mLastRawPrefix);
         if (sameSlot) {
             newItems.reserve(mLastRawItems.size());
             for (std::string const& item : mLastRawItems) {
@@ -697,6 +734,12 @@ std::optional<SuggestionApplyResult> CommandSuggestionState::applyByTab(int dire
     if (!mTabCycling) {
         if (mItems.empty()) return std::nullopt;
         int const n = static_cast<int>(mItems.size());
+        if (n <= 1) {
+            mSelectedIndex      = 0;
+            std::string applied = applySuggestionToInput(mLastInput, mItems[0]);
+            mLastInput          = applied;
+            return SuggestionApplyResult{std::move(applied), true};
+        }
         mTabCycling        = true;
         mTabCycleBaseInput = mLastInput;
         mTabCycleItems     = mItems;
@@ -715,7 +758,7 @@ std::optional<SuggestionApplyResult> CommandSuggestionState::applyByTab(int dire
         ensureSelectedVisible();
         mLastTabAppliedInput = applied;
         mLastInput           = applied;
-        return SuggestionApplyResult{std::move(applied), n <= 1};
+        return SuggestionApplyResult{std::move(applied), false};
     }
 
     if (mTabCycleItems.empty()) return std::nullopt;
@@ -733,6 +776,7 @@ std::optional<SuggestionApplyResult> CommandSuggestionState::applyByTab(int dire
 
 std::optional<SuggestionApplyResult> CommandSuggestionState::applyByClick(int itemIndex) {
     if (itemIndex < 0 || itemIndex >= static_cast<int>(mItems.size())) return std::nullopt;
+    std::string const baseInput = (mTabCycling && !mTabCycleBaseInput.empty()) ? mTabCycleBaseInput : mLastInput;
     mTabCycling = false;
     mTabCycleBaseInput.clear();
     mTabCycleItems.clear();
@@ -741,7 +785,8 @@ std::optional<SuggestionApplyResult> CommandSuggestionState::applyByClick(int it
 
     mSelectedIndex = itemIndex;
     ensureSelectedVisible();
-    std::string applied = applySuggestionToInput(mLastInput, mItems[static_cast<size_t>(itemIndex)]);
+    std::string applied = applySuggestionToInput(baseInput, mItems[static_cast<size_t>(itemIndex)]);
+    mLastInput          = applied;
     return SuggestionApplyResult{std::move(applied), true};
 }
 

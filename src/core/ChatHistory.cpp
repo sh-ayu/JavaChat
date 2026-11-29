@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace javachat {
 namespace {
@@ -39,16 +40,36 @@ std::vector<CachedWrappedLine> const& getWrappedLinesCached(
                   && e.cachedCompact == cfg.compactDuplicates
                   && std::fabs(e.cachedHeadIndent - headIndent) < 0.05f;
     if (!hit) {
-        std::string display = buildDisplayText(e, cfg);
+        std::string display  = buildDisplayText(e, cfg);
         auto        rawLines = wrapFormattedText(display, std::max(24.0f, textMaxW - headIndent), measure);
         e.cachedWrappedLines.clear();
         e.cachedWrappedLines.reserve(rawLines.size());
-        bool const mightHaveUrl = e.firstUrl.has_value();
+        bool const           mightHaveUrl = e.firstUrl.has_value();
+        std::string          plainDisplay;
+        std::vector<UrlSpan> urlSpans;
+        if (mightHaveUrl) {
+            plainDisplay = stripFormatting(display);
+            urlSpans     = extractUrlsWithSpans(plainDisplay);
+        }
+        size_t searchCursor = 0;
         for (auto& line : rawLines) {
             CachedWrappedLine cached;
             cached.text = std::move(line);
-            if (mightHaveUrl) {
-                cached.lineUrl = extractFirstUrl(cached.text);
+            if (!urlSpans.empty()) {
+                std::string const plainLine = stripFormatting(cached.text);
+                if (!plainLine.empty()) {
+                    size_t const foundPos = plainDisplay.find(plainLine, searchCursor);
+                    if (foundPos != std::string::npos) {
+                        size_t const lineEnd = foundPos + plainLine.size();
+                        searchCursor         = lineEnd;
+                        for (auto const& span : urlSpans) {
+                            if (span.start < lineEnd && span.end > foundPos) {
+                                cached.lineUrl = span.url;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
             e.cachedWrappedLines.push_back(std::move(cached));
         }
@@ -164,11 +185,14 @@ void ChatHistory::pushMessage(
     if (fullText.empty()) return;
 
     if (cfg.compactDuplicates && !mEntries.empty() && mEntries.back().rawText == fullText
-        && mEntries.back().headKey == headKey) {
+        && mEntries.back().messageType == messageType && mEntries.back().headKey == headKey) {
         auto& back = mEntries.back();
         ++back.repeatCount;
         back.receivedAtSec = nowSec;
         if (!timestampPrefix.empty()) back.timestampText.assign(timestampPrefix);
+        if (mScrollLines > 0 && mAnchoredEntryId != 0) {
+            mAnchorPending = true;
+        }
         return;
     }
 
@@ -335,7 +359,10 @@ void ChatHistory::resetSyncCursor() noexcept {
 void ChatHistory::scrollBy(int deltaLines) noexcept {
     mScrollToTopPending = false;
     mAnchorPending      = false;
-    mScrollLines        = std::max(0, mScrollLines + deltaLines);
+    mAnchoredEntryId    = 0;
+    mAnchoredLineIndex  = 0;
+    int64_t const next  = static_cast<int64_t>(mScrollLines) + static_cast<int64_t>(deltaLines);
+    mScrollLines        = static_cast<int>(std::clamp<int64_t>(next, 0, std::numeric_limits<int>::max()));
 }
 
 void ChatHistory::scrollToBottom() noexcept {
@@ -363,6 +390,8 @@ void ChatHistory::setScrollFromTrackY(ChatViewLayout const& view, float my) noex
     mScrollLines = std::clamp(static_cast<int>(std::lround((1.0f - t) * static_cast<float>(maxScroll))), 0, maxScroll);
     mScrollToTopPending = false;
     mAnchorPending      = false;
+    mAnchoredEntryId    = 0;
+    mAnchoredLineIndex  = 0;
 }
 
 ChatEntry const* ChatHistory::findById(uint64_t id) const noexcept {
@@ -600,7 +629,8 @@ ChatViewLayout ChatHistory::buildView(
         float sbLeft            = sbRight - scrollBarW;
         view.scrollbarTrackRect = Rect{sbLeft, panelTop, sbRight, panelBottom};
         float thumbRatio        = static_cast<float>(visCount) / static_cast<float>(totalLines);
-        float thumbH            = std::clamp(trackH * thumbRatio, 10.0f, trackH);
+        float minThumbH         = std::min(10.0f, trackH);
+        float thumbH            = std::clamp(trackH * thumbRatio, minThumbH, trackH);
         float scrollRatio = maxScroll > 0 ? (static_cast<float>(mScrollLines) / static_cast<float>(maxScroll)) : 0.0f;
         float thumbY0     = panelTop + (trackH - thumbH) * (1.0f - scrollRatio);
         view.scrollbarThumbRect = Rect{sbLeft, thumbY0, sbRight, thumbY0 + thumbH};

@@ -462,81 +462,88 @@ void ChatBehaviorHooks::uninstall() noexcept {
     setChatTextEditAfterHandler({});
     setChatSearchExitHandler({});
 
-    if (mHudCtorHookInstalled.exchange(false, std::memory_order_relaxed)) {
+    auto unhookChecked = [this](std::atomic<bool>& flag, auto fn, char const* name) {
+        if (!flag.load(std::memory_order_acquire)) return;
+        bool ok = false;
         try {
-            HudScreenControllerCtorHook::unhook();
+            ok = fn();
         } catch (...) {
+            ok = false;
         }
-    }
+        if (ok) {
+            flag.store(false, std::memory_order_release);
+        } else if (mLogger) {
+            mLogger->warn("JavaChat: failed to unhook {}; keeping installed flag to prevent double-hook", name);
+        }
+    };
+
+    unhookChecked(mHudCtorHookInstalled, [] { return HudScreenControllerCtorHook::unhook(); }, "HudScreenController::$ctor");
     mHudBindingReady.store(false, std::memory_order_release);
     mLastBoundHudCtrl.store(nullptr, std::memory_order_release);
     mLoggedHudBindingReady.store(false, std::memory_order_relaxed);
     mLoggedSceneNameDiag.store(false, std::memory_order_relaxed);
-    if (mCreateSceneHookInstalled.exchange(false, std::memory_order_relaxed)) {
-        try {
-            CreateUISceneHook::unhook();
-        } catch (...) {
-        }
-    }
+    unhookChecked(mCreateSceneHookInstalled, [] { return CreateUISceneHook::unhook(); }, "SceneFactory::createUIScene");
     {
         std::lock_guard lock(mChatStaticVarsMutex);
-        if (mChatStaticVarsHookInstalled.exchange(false, std::memory_order_relaxed) && mChatStaticVarsTarget) {
+        bool            unhooked = true;
+        if (mChatStaticVarsHookInstalled.load(std::memory_order_acquire) && mChatStaticVarsTarget) {
+            unhooked = false;
             try {
-                ::ll::memory::unhook(
+                unhooked = ::ll::memory::unhook(
                     mChatStaticVarsTarget,
                     reinterpret_cast<::ll::memory::FuncPtr>(&chatAddStaticScreenVarsDetour)
                 );
             } catch (...) {
+                unhooked = false;
+            }
+            if (unhooked) {
+                mChatStaticVarsHookInstalled.store(false, std::memory_order_release);
+            } else if (mLogger) {
+                mLogger->warn(
+                    "JavaChat: failed to unhook ChatScreenController::addStaticScreenVars; keeping hook state intact"
+                );
             }
         }
-        mChatStaticVarsTarget = nullptr;
-        mChatStaticVarsVtbl.store(nullptr, std::memory_order_release);
-        gOrigChatAddStaticVars.store(nullptr, std::memory_order_release);
-        std::atomic_ref<void*>(gOrigChatAddStaticVarsRaw).store(nullptr, std::memory_order_release);
-        mChatStaticVarsAttempted.store(false, std::memory_order_relaxed);
-        mLoggedChatStaticVarsMismatch.store(false, std::memory_order_relaxed);
-    }
-    if (mTextRenderHookInstalled.exchange(false, std::memory_order_relaxed)) {
-        try {
-            ChatTextRenderHook::unhook();
-        } catch (...) {
+        if (unhooked) {
+            mChatStaticVarsTarget = nullptr;
+            mChatStaticVarsVtbl.store(nullptr, std::memory_order_release);
+            gOrigChatAddStaticVars.store(nullptr, std::memory_order_release);
+            std::atomic_ref<void*>(gOrigChatAddStaticVarsRaw).store(nullptr, std::memory_order_release);
+            mChatStaticVarsAttempted.store(false, std::memory_order_relaxed);
+            mLoggedChatStaticVarsMismatch.store(false, std::memory_order_relaxed);
         }
     }
+    unhookChecked(mTextRenderHookInstalled, [] { return ChatTextRenderHook::unhook(); }, "TextComponent::$render");
     {
         std::lock_guard lock(mIgnoreAsTopMutex);
-        if (mIgnoreAsTopHookInstalled.exchange(false, std::memory_order_relaxed) && mIgnoreAsTopTarget) {
+        bool            unhooked = true;
+        if (mIgnoreAsTopHookInstalled.load(std::memory_order_acquire) && mIgnoreAsTopTarget) {
+            unhooked = false;
             try {
-                ::ll::memory::unhook(
+                unhooked = ::ll::memory::unhook(
                     mIgnoreAsTopTarget,
                     reinterpret_cast<::ll::memory::FuncPtr>(&ignoreAsTopDetour)
                 );
             } catch (...) {
+                unhooked = false;
+            }
+            if (unhooked) {
+                mIgnoreAsTopHookInstalled.store(false, std::memory_order_release);
+            } else if (mLogger) {
+                mLogger->warn("JavaChat: failed to unhook UIScene::ignoreAsTop; keeping hook state intact");
             }
         }
-        mIgnoreAsTopTarget = nullptr;
-        gOrigIgnoreAsTop.store(nullptr, std::memory_order_release);
-        std::atomic_ref<void*>(gOrigIgnoreAsTopRaw).store(nullptr, std::memory_order_release);
-        mIgnoreAsTopAttempted.store(false, std::memory_order_relaxed);
-        mLoggedAnchorMismatch.store(false, std::memory_order_relaxed);
-    }
-    if (mHandleEventHookInstalled.exchange(false, std::memory_order_relaxed)) {
-        try {
-            ChatHandleEventHook::unhook();
-        } catch (...) {
+        if (unhooked) {
+            mIgnoreAsTopTarget = nullptr;
+            gOrigIgnoreAsTop.store(nullptr, std::memory_order_release);
+            std::atomic_ref<void*>(gOrigIgnoreAsTopRaw).store(nullptr, std::memory_order_release);
+            mIgnoreAsTopAttempted.store(false, std::memory_order_relaxed);
+            mLoggedAnchorMismatch.store(false, std::memory_order_relaxed);
         }
     }
-    if (mExitHookInstalled.exchange(false, std::memory_order_relaxed)) {
-        try {
-            ChatExitAnimHook::unhook();
-        } catch (...) {
-        }
-    }
-    if (mEntranceHookInstalled.exchange(false, std::memory_order_relaxed)) {
-        try {
-            ChatEntranceAnimHook::unhook();
-        } catch (...) {
-        }
-    }
+    unhookChecked(mHandleEventHookInstalled, [] { return ChatHandleEventHook::unhook(); }, "ScreenController::$handleEvent");
+    unhookChecked(mExitHookInstalled, [] { return ChatExitAnimHook::unhook(); }, "UIScene::$onScreenExit");
+    unhookChecked(mEntranceHookInstalled, [] { return ChatEntranceAnimHook::unhook(); }, "UIScene::$onScreenEntrance");
 }
 
 void ChatBehaviorHooks::setEnabled(bool enabled) noexcept {

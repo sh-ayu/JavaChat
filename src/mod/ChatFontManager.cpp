@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -186,27 +187,62 @@ std::string computeFileHash8(std::filesystem::path const& path) {
     return oss.str();
 }
 
+std::string escapeJsonValue(std::string_view s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"':  out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\f': out += "\\f"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                char buf[8]{};
+                std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                out += buf;
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+            break;
+        }
+    }
+    return out;
+}
+
 bool writeTextAtomic(std::filesystem::path const& path, std::string_view content) {
     std::error_code ec;
     if (path.has_parent_path()) {
         std::filesystem::create_directories(path.parent_path(), ec);
         if (ec) return false;
     }
-    auto tmp = path;
-    tmp += ".tmp";
+    static std::atomic<uint64_t> sTmpSeq{0};
+    uint64_t const               seq = sTmpSeq.fetch_add(1, std::memory_order_relaxed) + 1;
+    unsigned long const          pid = static_cast<unsigned long>(GetCurrentProcessId());
+    auto                         tmp = path;
+    tmp += ".tmp." + std::to_string(pid) + "." + std::to_string(seq);
     {
         std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
         if (!ofs) return false;
         ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
         ofs.flush();
-        if (!ofs.good()) return false;
+        if (!ofs.good()) {
+            ofs.close();
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+        ofs.close();
+        if (ofs.fail()) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::error_code ec2;
-        std::filesystem::copy_file(tmp, path, std::filesystem::copy_options::overwrite_existing, ec2);
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         std::filesystem::remove(tmp, ec);
-        return !ec2;
+        return false;
     }
     return true;
 }
@@ -217,7 +253,8 @@ std::string buildFontMetadataJson(std::string_view regName, std::string_view fon
     oss << R"({"version":1,"fonts":[)"
         << R"({"font_format":"ttf","font_name":"MinecraftTen","version":1,"font_file":"font/minecraft-ten","lowPerformanceCompatible":false},)"
         << R"({"font_format":"msdf","font_name":"OldSmoothFont","font_file":"font/smooth/smooth_"},)"
-        << R"({"font_format":"ttf","font_name":")" << regName << R"(","version":1,"font_file":")" << fontFileRelNoExt
+        << R"({"font_format":"ttf","font_name":")" << escapeJsonValue(regName) << R"(","version":1,"font_file":")"
+        << escapeJsonValue(fontFileRelNoExt)
         << R"(","lowPerformanceCompatible":true})"
         << R"(],"font_aliases":[)"
         << R"({"alias":"SmoothFontLatin","fonts":[{"font_reference":"OldSmoothFont"},{"font_reference":"UnicodeFont","font_scale":1.0,"font_ranges":[{"first":0,"last":44397},{"first":54620,"last":54620},{"first":50612,"last":50612},{"first":45824,"last":45824},{"first":48124,"last":48124},{"first":57344,"last":57599},{"first":57856,"last":63743}]}]},)"

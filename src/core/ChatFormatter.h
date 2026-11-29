@@ -33,6 +33,15 @@ std::string highlightFormattedMatches(
     char             highlightColorCode = 'e'
 );
 
+struct UrlSpan {
+    size_t      start = 0;
+    size_t      end   = 0;
+    std::string url;
+};
+
+// Extract all safe http:// or https:// URLs with byte spans in `plainText` (already stripped of § codes).
+std::vector<UrlSpan> extractUrlsWithSpans(std::string_view plainText);
+
 // Extract the first safe http:// or https:// URL from a chat line (after stripping § codes).
 std::optional<std::string> extractFirstUrl(std::string_view text);
 

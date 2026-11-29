@@ -45,6 +45,7 @@ public:
     bool load();
     bool enable();
     bool disable();
+    bool isShutdown() const noexcept { return mShutdown.load(std::memory_order_acquire); }
 
     // Runtime controls (used by /jchat commands).
     std::string             describeStatus();
@@ -144,7 +145,7 @@ private:
     ScreenView const*               mCachedDisplayTextScreen = nullptr;
     std::weak_ptr<UIControl>        mCachedDisplayTextCtrl;
 
-    std::atomic<bool>      mShutdown{false};
+    std::atomic<bool>      mShutdown{true};
     std::atomic<bool>      mChatOpen{false};
     std::atomic<long long> mLastChatOpenMs{0};
     std::atomic<bool>      mInGameHudOrChat{false};
