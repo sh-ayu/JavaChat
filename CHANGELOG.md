@@ -2,6 +2,15 @@
 
 All notable changes to **JavaChat** will be documented in this file.
 
+## [1.2.2] - 2026-11-29
+
+### Fixed
+
+- Clicking any line of a URL that wraps over several lines now opens the full URL, and hovering it underlines every line of the link.
+- Config and font settings are saved atomically, so an interrupted save can no longer leave a truncated `config.json`. A corrupt config is backed up with a timestamp before defaults are used, and is never overwritten if the backup fails.
+- `/jchat` is rejected cleanly after JavaChat has been disabled, and hook state stays consistent when unhooking fails.
+- Stricter UTF-8 decoding and `§` formatting code handling, and fixes for command suggestion edge cases.
+
 ## [1.2.1] - 2026-11-27
 
 ### Changed
