@@ -168,6 +168,18 @@ void ChatRenderer::render(
         float const padX = 4.0f;
 
         if (!view.lines.empty()) {
+            // A URL wrapped over several lines highlights as one link: every line of the hovered
+            // message that opens the same URL.
+            RenderedChatLine const* hoveredUrlLine = nullptr;
+            if (chatOpen && hoveredLine && *hoveredLine < view.lines.size()) {
+                auto const& h = view.lines[*hoveredLine];
+                if (h.hasUrl && h.lineUrl) hoveredUrlLine = &h;
+            }
+            auto sameUrl = [&](RenderedChatLine const& line) {
+                return hoveredUrlLine && line.hasUrl && line.entryId == hoveredUrlLine->entryId
+                    && line.lineUrl == hoveredUrlLine->lineUrl;
+            };
+
             // Background strips, hover highlights, and scrollbar are already bounded inside panelRect;
             // drawing them unclipped avoids Bedrock's 1px bottom/right scissor trim on panelRect.
             for (size_t i = 0; i < view.lines.size(); ++i) {
@@ -181,7 +193,7 @@ void ChatRenderer::render(
                 }
 
                 // Subtle hover highlight while chat is open.
-                bool isHovered = chatOpen && hoveredLine.has_value() && *hoveredLine == i;
+                bool isHovered = chatOpen && hoveredLine.has_value() && (*hoveredLine == i || sameUrl(line));
                 if (isHovered) {
                     ctx.fillRectangle(toArea(line.rect, originX, originY), kWhite, 0.08f);
                     if (line.hasUrl) {
