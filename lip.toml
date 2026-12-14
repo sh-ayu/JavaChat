@@ -5,7 +5,7 @@ version = "1.2.2"
 [info]
 name = "JavaChat"
 description = "Lightweight Java Edition style chat overlay and minimal input bar for Minecraft Bedrock."
-tags = ["visual", "utility", "optimization"]
+tags = ["visual", "utility", "optimization", "social"]
 logo = "https://raw.githubusercontent.com/sh-ayu/JavaChat/main/assets/icon.png"
 
 [[variants.""]]
