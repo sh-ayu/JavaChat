@@ -15,7 +15,7 @@
 - Shared code: `src/core` (formatter, history, command suggestions, config) builds unchanged
   with NDK r28c, except that libc++ has no floating-point `std::from_chars`, so
   `ChatConfig.cpp` falls back to a classic-locale stream there.
-- Overlap check: no Java-style chat replacement exists on LeviMC or the QYCottage Discord
+- Overlap check: no Java-style chat replacement was identified on LeviMC or the QYCottage Discord
   `#plugins` forum. BedrockTools ships Chat Heads and Chat Timestamps, which hook the same
   text drawing, so test them side by side.
 
@@ -31,8 +31,8 @@ send button). Touch scrolling and the command suggestion popup come later.
 - Configure and build (as BedrockTools does):
 
   ```sh
-  xmake f -y -p android -a arm64-v8a -m release --ndk=<ndk> --ndk_sdkver=28 --ndk_stdcxx=c++_shared
-  xmake -y
+  xmake f -P . -y -p android -a arm64-v8a -m release --ndk=<ndk> --ndk_sdkver=28 --ndk_stdcxx=c++_shared
+  xmake -P . -y
   ```
 
 - Windows path limit: xmake clones dependency repositories with git, which fails with
@@ -46,3 +46,27 @@ send button). Touch scrolling and the command suggestion popup come later.
 
 - An Android device with LeviLauncher and Minecraft 1.26.70, connected over USB debugging.
   Signatures and offsets can only be confirmed in game.
+
+## ARM64 preview (2026-12-16)
+
+Run both xmake commands above from android/ with Python 3 on PATH. The explicit
+-P . prevents selection of the Windows project. Output: build/android/arm64-v8a/release/.
+The ABI references and all nine patterns match QYCottage/BedrockTools
+4e44324d215987e1bef5cbe249151c844b678d1d. See THIRD_PARTY_NOTICES.md.
+
+Install JavaChat.mcmod only on a 1.26.70 test instance. On first launch it is off.
+Exit, change enable-1.26.70.txt in the mod config directory to on, and restart.
+Check adb logcat -s JavaChat for HUD enabled or resolution failures. First use a
+local test world. Check messages, wrapping, fade, touchscreen input and send,
+menus, world changes, chat visibility/filter settings and BedrockTools conflicts.
+Only after confirming the overlay, optionally activate JavaChatHud.mcpack to
+hide the vanilla HUD copy. This pack works independently, including if hooks fail.
+To recover, deactivate the pack first, then turn the flag off or disable the mod.
+
+Verified on PC: Windows shared logic tests 458/458, NDK release build, 16 KiB
+ELF segment alignment and archive contents. No device attached. No runtime
+version API check beyond the launcher manifest and unique signature matching.
+The overlay uses the current UI text pass, not an explicit world/HUD signal.
+It may appear in menus, miss frames without text, or show messages before final
+game filtering. Do not use on public servers until visibility/filter behavior
+is verified. No touch history scrolling or custom input in this preview.
