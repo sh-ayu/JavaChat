@@ -31,4 +31,7 @@ if elf[:6] != b"\x7fELF\x02\x01" or elf[18:20] != b"\xb7\x00":
 bundle("JavaChat.mcmod", {"manifest.json": json.dumps(manifest).encode(), lib.name: elf,
                          "icon.png": (root.parent / "assets/icon.png").read_bytes(),
                          "THIRD_PARTY_NOTICES.md": (root / "THIRD_PARTY_NOTICES.md").read_bytes()})
-bundle("JavaChatHud.mcpack", {k: (pack / k).read_bytes() for k in ("manifest.json", "ui/hud_screen.json")})
+bundle("JavaChatHud.mcpack", {
+    p.relative_to(pack).as_posix(): p.read_bytes()
+    for p in sorted(pack.rglob("*")) if p.is_file()
+})

@@ -1,0 +1,163 @@
+{
+ "namespace": "chat",
+ "chat_background": {
+  "type": "image",
+  "size": [
+   "100%",
+   "100%"
+  ],
+  "texture": "textures/ui/White",
+  "color": [
+   0,
+   0,
+   0
+  ],
+  "alpha": 0.0
+ },
+ "jchat_input_bg": {
+  "type": "image",
+  "texture": "textures/ui/White",
+  "color": [
+   0,
+   0,
+   0
+  ],
+  "alpha": 0.5,
+  "size": [
+   "100%",
+   "100%"
+  ]
+ },
+ "jchat_input_bg_clear": {
+  "type": "image",
+  "texture": "textures/ui/White",
+  "color": [
+   0,
+   0,
+   0
+  ],
+  "alpha": 0.0,
+  "size": [
+   "100%",
+   "100%"
+  ]
+ },
+ "jchat_send_image": {
+  "type": "image",
+  "size": [
+   16,
+   16
+  ],
+  "texture": "textures/ui/jchat_send",
+  "color": [
+   1,
+   1,
+   1,
+   1
+  ]
+ },
+ "jchat_send_button@chat.small_button": {
+  "size": [
+   28,
+   24
+  ],
+  "$button_content": "chat.jchat_send_image",
+  "$pressed_button_name": "button.send",
+  "$focus_id": "send_button_focus_id",
+  "$button_tts_header": "#send_button_accessibility_text",
+  "$default_button_texture": "",
+  "$hover_button_texture": "textures/ui/button_borderless_imagelesshoverbg",
+  "$pressed_button_texture": "textures/ui/button_borderless_imagelesshoverbg",
+  "$locked_button_texture": "",
+  "$default_state_border_visible": false,
+  "$hover_state_border_visible": false,
+  "$pressed_state_border_visible": false,
+  "$locked_state_border_visible": false,
+  "bindings": [
+   {
+    "binding_name": "#send_button_visible",
+    "binding_name_override": "#enabled"
+   },
+   {
+    "binding_name": "#send_button_accessibility_text"
+   }
+  ]
+ },
+ "jchat_text_edit_box@chat.text_edit_box": {
+  "size": [
+   "fill",
+   24
+  ],
+  "$focus_override_left": "",
+  "$text_background_default": "chat.jchat_input_bg_clear",
+  "$text_background_hover": "chat.jchat_input_bg_clear",
+  "$text_edit_clipping_panel_size": [
+   "100% + 2px",
+   24
+  ],
+  "$text_offset": [
+   6,
+   0
+  ],
+  "$text_edit_box_label_offset": [
+   0,
+   0
+  ],
+  "$shadow": true,
+  "$text_alignment": "left",
+  "$place_holder_text": ""
+ },
+ "chat_screen_content/chat_top_panel": {
+  "visible": false
+ },
+ "chat_screen_content/chat_bottom_panel": {
+  "type": "panel",
+  "anchor_from": "bottom_middle",
+  "anchor_to": "bottom_middle",
+  "offset": [
+   0,
+   -6
+  ],
+  "size": [
+   "100% - 96px",
+   24
+  ],
+  "min_size": [
+   "100% - 96px",
+   24
+  ],
+  "controls": [
+   {
+    "background@chat.jchat_input_bg": {}
+   },
+   {
+    "row": {
+     "type": "stack_panel",
+     "orientation": "horizontal",
+     "size": [
+      "100%",
+      24
+     ],
+     "layer": 1,
+     "controls": [
+      {
+       "text_box@chat.jchat_text_edit_box": {}
+      },
+      {
+       "send_button@chat.jchat_send_button": {}
+      },
+      {
+       "spacer": {
+        "type": "panel",
+        "size": [
+         4,
+         24
+        ]
+       }
+      }
+     ]
+    }
+   }
+  ]
+ }
+}

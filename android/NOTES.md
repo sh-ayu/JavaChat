@@ -81,3 +81,36 @@ NormalTick / LevelDtor ‚Å‘ÞoŒã‚Ì•\Ž¦‚ð—}Ž~B’Ç‰Á‚Ì’è‹`‚àã‹L BedrockTools —R—ˆ
 ¶‰º‚Ì‚Ý‚É•\Ž¦‚³‚êAƒ^ƒbƒ`“ü—Í‚Æ‘ÞoŒã‚Ì—š—ðÁ‹Ž‚ðŠm”FB’Êí”­Œ¾‚ÍƒTƒCƒ“ƒCƒ“‚ª•K—vB
 ‘¼‚Ìƒ[ƒ‹ƒh‚Å‚Í•W€ HUD ‚Æd•¡‚µ‚¤‚éB1.26.70A’·•¶A“ú–{Œê IME Šm’èA
 ƒ}ƒ‹ƒ`ƒvƒŒƒCAƒtƒBƒ‹ƒ^ƒŠƒ“ƒOA‘¼ MOD ‚Æ‚Ì‹¤‘¶‚Í–¢ŒŸØB
+
+
+## 2026-12-16 chat UI pack revision (verified in-game on 1.26.71.1)
+
+- After signing in to Microsoft, normal chat sending is confirmed: Enter sends
+  while Gboard is open, and the on-screen send arrow sends after the keyboard is
+  dismissed. A synthetic tap on the symbol's drawn position while Gboard is up
+  dismissed the keyboard instead of pressing the button (the vanilla bar behaved
+  the same way in an earlier test), so the keyboard Enter key is the reliable
+  path while typing.
+- JavaChatHud.mcpack now also restyles the vanilla chat screen
+  (ui/chat_screen.json):
+  - hides the vanilla header (title and "Done"); close chat with Android Back
+  - removes the full-screen dim (chat_background alpha 0) and keeps the world bright
+  - Java-style bottom bar: 24px tall, 50% black, white text, custom white send
+    arrow (textures/ui/jchat_send.png); no keyboard/gear buttons; tap the bar to
+    raise the IME
+  - the send button is inset from the screen edge (see below)
+- Resource pack UI JSON is cached per pack UUID + manifest version. Editing ui
+  files requires bumping header/modules version and world_resource_packs.json;
+  re-entering the world loads the new JSON. A newly added texture file was only
+  picked up after a full app restart (0.4.0 -> 0.5.0).
+- On Xiaomi 13T (Android 15, MIUI) the landscape NavigationBar0 window covers
+  the rightmost 142px while the IME is shown; taps there can activate Home. Keep
+  buttons clear of that strip. The bar is now 100% - 96px wide (~190px inset) so
+  the send arrow sits around x=2387, well left of the nav bar.
+- Verified on device (1.26.71.1, LeviLauncher 1.7.1, test world BvsH9z4jL4k=):
+  dark bar with white text while typing, white arrow, send via keyboard Enter and
+  via arrow with keyboard hidden, close/open chat with Back, JavaChat HUD history
+  after closing chat, no vanilla HUD duplicate, pack version 0.7.0.
+- Still unverified: real finger tap on the send arrow while Gboard is visible,
+  Japanese IME input, autocomplete popup position above the new bar, multiplayer.
+- package.py now bundles every file under android/resource_pack/JavaChatHud.
