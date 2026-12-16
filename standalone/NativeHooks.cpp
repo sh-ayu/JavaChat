@@ -451,7 +451,8 @@ RenderCleanupFn   gOrigRenderCleanup   = nullptr;
 DrawTextSvFn      gOrigDrawTextSv      = nullptr;
 DrawTextStrFn     gOrigDrawTextStr     = nullptr;
 
-thread_local bool                    tInOurDraw = false;
+thread_local bool                    tInOurDraw               = false;
+thread_local bool                    tSuppressChatThisFrame   = false;
 thread_local std::deque<std::string> tSyntaxPool;
 
 struct ButtonClosure {
@@ -488,6 +489,15 @@ void detourSendChatMessage(void* self) {
     ButtonClosure closure{gTargets.chatCancelVtbl, self};
     auto          cancelFn = reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatCancelInvoke);
     cancelFn(&closure, nullptr);
+
+    // Switch back to HUD rendering immediately without waiting for ~ChatScreenController
+    // so the sent message appears with zero delay on the very next frame.
+    gChatOpen.store(false, std::memory_order_release);
+    gLastOpenScene.store(nullptr, std::memory_order_release);
+    gLastClosedDrawSec.store(0.0, std::memory_order_release);
+    if (gActiveChatCtrl.load(std::memory_order_acquire) == self) {
+        gActiveChatCtrl.store(nullptr, std::memory_order_release);
+    }
 }
 
 void detourChatOnOpen(void* self) {
@@ -591,6 +601,7 @@ void renderChatOverlay(void* renderCtx) noexcept {
 
         bool const   chatOpen = gChatOpen.load(std::memory_order_acquire);
         double const now      = nowSec();
+        if (chatOpen && tSuppressChatThisFrame) return;
         if (!chatOpen && !gHistory.hasVisibleClosedMessages(now, gConfig)) return;
 
         // Draw strictly once per frame by pinning to a single target UIScene pointer per mode.
@@ -751,6 +762,7 @@ void detourDrawTextSv(
                 font = pixelFont;
             }
             if (!text.empty() && text.front() == '/') {
+                tSuppressChatThisFrame = true;
                 try {
                     std::string colored = javachat::formatJavaCommandSyntax(text, {}, true, true);
                     if (!colored.empty()) {
@@ -766,7 +778,9 @@ void detourDrawTextSv(
                 }
             }
         } else if (isForegroundChatScene(ctx) && !text.empty()) {
-            // Command autocomplete rows: draw dark backdrop (alpha 0.82) and pixel font with shadow.
+            // Command autocomplete rows: hide chat history behind suggestions,
+            // draw dark backdrop (alpha 0.82), and use pixel font with shadow.
+            tSuppressChatThisFrame = true;
             drawSuggestionBackdrop(ctx, rect);
             if (void* pixelFont = resolveChatFont(ctx)) {
                 font = pixelFont;
@@ -801,6 +815,7 @@ void detourDrawTextStr(
             }
             std::string plain;
             if (text->readSafe(plain) && !plain.empty() && plain.front() == '/' && gOrigDrawTextSv) {
+                tSuppressChatThisFrame = true;
                 try {
                     std::string colored = javachat::formatJavaCommandSyntax(plain, {}, true, true);
                     if (!colored.empty()) {
@@ -818,6 +833,7 @@ void detourDrawTextStr(
         } else if (isForegroundChatScene(ctx)) {
             std::string plain;
             if (text->readSafe(plain) && !plain.empty()) {
+                tSuppressChatThisFrame = true;
                 drawSuggestionBackdrop(ctx, rect);
                 if (void* pixelFont = resolveChatFont(ctx)) {
                     font = pixelFont;
@@ -843,6 +859,7 @@ void detourRenderCleanup(void* renderCtx) {
     if (gOrigRenderCleanup) {
         gOrigRenderCleanup(renderCtx);
     }
+    tSuppressChatThisFrame = false;
     tSyntaxPool.clear();
 }
 
