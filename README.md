@@ -59,7 +59,8 @@ JavaChat splits the work cleanly:
   - **Optional timestamps**: `[HH:MM]` prefix (`showTimestamps`).
   - **Click actions** (without unfocusing the input bar):
     - Left-click a line containing `http://` or `https://` to open it in your browser.
-    - Left-click (non-URL) or right-click any line to copy its clean text (`§` codes stripped) to the clipboard.
+    - Left-click a recognized `/locate` result to copy just `X Y Z`. Structures use `X ~ Z` because their height is unknown. When pasted into a teleport command, `~` keeps your current height.
+    - Right-click for the full message, including on locate results. Left-clicking other non-URL messages also copies the full text without formatting codes.
 - **Player heads (Chat Heads integration)**:
   - With the companion **[ChatHeads](https://github.com/sh-ayu/ChatHeads)** mod installed, each player's 8×8 face (plus hat layer) is drawn to the left of their messages in both closed HUD chat and open chat, Java *Chat Heads* style. Senders are detected from the message author, the sender name, or server-formatted text such as `[Admin] Steve: hi`. Faces are kept after a player leaves, and wrapped lines indent cleanly (`chatHeads`, `/jchat heads`).
   - There is no hard dependency: JavaChat detects `ChatHeads.dll` at runtime and works exactly as before without it.

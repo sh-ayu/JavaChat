@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 
 namespace javachat {
 namespace {
@@ -498,6 +499,44 @@ wrapFormattedText(std::string_view text, float maxWidth, TextMeasureFn const& me
 
     if (lines.empty()) lines.emplace_back();
     return lines;
+}
+
+std::optional<std::string> locateCoordinates(std::string_view message, std::string_view pattern, bool biome) {
+    // Match the entire result, including the distance suffix. A coordinate triple in
+    // ordinary chat must not change the existing copy-message behavior.
+    if (message.empty() || message.find_first_of("\r\n") != message.npos) return std::nullopt;
+    std::string_view parts[6];
+    int const count = biome ? 5 : 4;
+    for (int i = 0; i < count; ++i) {
+        auto pos = pattern.find(locateTokens[i]);
+        if (pos == pattern.npos) return std::nullopt;
+        parts[i] = pattern.substr(0, pos);
+        pattern.remove_prefix(pos + locateTokens[i].size());
+    }
+    parts[count] = pattern;
+    if (!message.starts_with(parts[0]) || parts[1].empty()) return std::nullopt;
+    message.remove_prefix(parts[0].size());
+    auto endName = message.find(parts[1]);
+    if (endName == message.npos || endName == 0) return std::nullopt;
+    message.remove_prefix(endName + parts[1].size());
+
+    std::string result;
+    for (int i = 2; i <= count; ++i) {
+        int number{};
+        auto const [end, error] = std::from_chars(message.data(), message.data() + message.size(), number);
+        if (error != std::errc{}) return std::nullopt;
+        if (i == count) {
+            if (number < 0) return std::nullopt;
+        } else {
+            if (i > 2) result += biome ? " " : " ~ ";
+            result += std::to_string(number);
+        }
+        message.remove_prefix(static_cast<size_t>(end - message.data()));
+        if (!message.starts_with(parts[i])) return std::nullopt;
+        message.remove_prefix(parts[i].size());
+    }
+    if (!message.empty()) return std::nullopt;
+    return result;
 }
 
 } // namespace javachat

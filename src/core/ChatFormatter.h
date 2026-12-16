@@ -11,6 +11,11 @@ namespace javachat {
 
 using TextMeasureFn = std::function<float(std::string_view)>;
 
+// Match a localized /locate success template formatted with the tokens below.
+// Structure results omit Y. Use the relative coordinate ~ in that case.
+inline constexpr std::string_view locateTokens[]{"{jc1}", "{jc2}", "{jc3}", "{jc4}", "{jc5}"};
+std::optional<std::string> locateCoordinates(std::string_view message, std::string_view pattern, bool biome);
+
 // Decode one UTF-8 codepoint starting at `pos` and advance `pos`.
 // Invalid byte sequences consume 1 byte and return U+FFFD.
 uint32_t nextUtf8Codepoint(std::string_view s, size_t& pos) noexcept;

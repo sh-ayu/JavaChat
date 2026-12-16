@@ -1,6 +1,8 @@
 #include "mod/JavaChatMod.h"
 
+#include "core/ChatFormatter.h"
 #include "mod/ChatBehaviorHooks.h"
+#include <mc/locale/I18n.h>
 #include "mod/ChatCommands.h"
 #include "mod/ChatHeadsBridge.h"
 #include "mod/ChatFontManager.h"
@@ -57,6 +59,24 @@
 
 namespace javachat {
 namespace {
+
+std::optional<std::string> tryLocateCopy(std::string_view text) noexcept {
+    try {
+        auto& i18n = getI18n();
+        auto locale = i18n.getCurrentLanguage().get();
+        if (!locale) return std::nullopt;
+        for (bool biome : {false, true}) {
+            auto key = biome ? "commands.locate.biome.success" : "commands.locate.structure.success";
+            std::vector<std::string> params(locateTokens, locateTokens + (biome ? 5 : 4));
+            auto pattern = stripFormatting(i18n.get(key, params, locale));
+            if (auto coords = locateCoordinates(text, pattern, biome)) return coords;
+        }
+    } catch (...) {
+        // Preserve full-message copy when a localization is unavailable.
+    }
+    return std::nullopt;
+}
+
 
 using SteadyClock = std::chrono::steady_clock;
 
@@ -1376,7 +1396,6 @@ void JavaChatMod::onMouseInput(ll::event::input::MouseInputEvent& event) noexcep
             } else if (mConfig.clickToCopy && !entry->plainText.empty()) {
                 textToCopy = entry->plainText;
                 hitHandled = true;
-                showToastLocked("Copied message", nowSec);
             }
         }
 
@@ -1389,10 +1408,11 @@ void JavaChatMod::onMouseInput(ll::event::input::MouseInputEvent& event) noexcep
                     showToastLocked("Failed to open URL", steadyNowSec());
                 }
             } else if (!textToCopy.empty()) {
-                if (!copyUtf8ToClipboard(textToCopy)) {
-                    std::lock_guard lock(mMutex);
-                    showToastLocked("Clipboard busy", steadyNowSec());
-                }
+                auto coords = isLeftDown ? tryLocateCopy(textToCopy) : std::nullopt;
+                bool copied = copyUtf8ToClipboard(coords ? *coords : textToCopy);
+                std::lock_guard lock(mMutex);
+                showToastLocked(!copied ? "Clipboard busy" : coords ? "Copied coordinates" : "Copied message",
+                                steadyNowSec());
             }
         }
     } catch (...) {

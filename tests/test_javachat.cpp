@@ -1452,7 +1452,27 @@ void testReviewRegressionFixes() {
     }
 }
 
+void testLocateCopy() {
+    using namespace javachat;
+    constexpr auto structure = "The nearest {jc1} is at block {jc2}, (y?), {jc3} ({jc4} blocks away)";
+    constexpr auto biome = "最寄りの {jc1} は、{jc2}、{jc3}、{jc4} (直線距離で {jc5} ブロック) にあります。";
+    auto text = stripFormatting("§aThe nearest Village is at block -100, (y?), 23 (104 blocks away)§r");
+    CHECK(locateCoordinates(text, structure, false) == "-100 ~ 23");
+    CHECK(locateCoordinates("最寄りの 桜林 は、0、-12、345 (直線距離で 100 ブロック) にあります。", biome, true) == "0 -12 345");
+    CHECK(locateCoordinates("最近的 沙漠 位于方块 12，64，-9（5 个方块外）",
+                            "最近的 {jc1} 位于方块 {jc2}，{jc3}，{jc4}（{jc5} 个方块外）", true) == "12 64 -9");
+    CHECK(locateCoordinates("En yakın Köy, -502, (y?), -17 blokunda (389 blok uzaklıkta)",
+                            "En yakın {jc1}, {jc2}, (y?), {jc3} blokunda ({jc4} blok uzaklıkta)", false) == "-502 ~ -17");
+    CHECK(!locateCoordinates("<User> " + text, structure, false));
+    CHECK(!locateCoordinates(text + " extra", structure, false));
+    CHECK(!locateCoordinates(text, "commands.locate.structure.success", false));
+    CHECK(!locateCoordinates("The nearest Village is at block 123456789012, (y?), 5 (1 blocks away)", structure, false));
+    CHECK(!locateCoordinates("The nearest Village is at block 4, (y?), 5 (bad blocks away)", structure, false));
+    CHECK(!locateCoordinates("Meet at 1, 2, 3", biome, true));
+}
+
 int main() {
+    testLocateCopy();
     testConfigParseAndRoundTrip();
     testConfigFileSaveLoadAndCorruptBackup();
     testFormatterStripAndUrls();
