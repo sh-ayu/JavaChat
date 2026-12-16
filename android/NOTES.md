@@ -9,7 +9,7 @@
   LHolo, Arke and Sodium+ do not depend on it.
 - Hooks: ARM64 byte signatures plus manual offsets. BedrockTools (MIT,
   `QYCottage/BedrockTools`) already has the ones phase 1 needs; credit it when they are reused:
-  `MinecraftUIRenderContextFinish`, `MinecraftUIRenderContextDrawText`,
+  `MinecraftUIRenderContextFinish`, `MinecraftUIRenderContextDrawDebugText`,
   `MinecraftUIRenderContextFillRectangle`, `GuiDataAddMessage`, `ChatScreenOpen`,
   `ChatScreenDtor`, and the `GuiData` / `GuiMessage` offsets.
 - Shared code: `src/core` (formatter, history, command suggestions, config) builds unchanged
@@ -51,7 +51,7 @@ send button). Touch scrolling and the command suggestion popup come later.
 
 Run both xmake commands above from android/ with Python 3 on PATH. The explicit
 -P . prevents selection of the Windows project. Output: build/android/arm64-v8a/release/.
-The ABI references and all nine patterns match QYCottage/BedrockTools
+The ABI references and the original nine patterns match QYCottage/BedrockTools
 4e44324d215987e1bef5cbe249151c844b678d1d. See THIRD_PARTY_NOTICES.md.
 
 Install JavaChat.mcmod only on a 1.26.70 test instance. On first launch it is off.
@@ -64,9 +64,20 @@ hide the vanilla HUD copy. This pack works independently, including if hooks fai
 To recover, deactivate the pack first, then turn the flag off or disable the mod.
 
 Verified on PC: Windows shared logic tests 458/458, NDK release build, 16 KiB
-ELF segment alignment and archive contents. No device attached. No runtime
+ELF segment alignment and archive contents. Initial build had no device attached. No runtime
 version API check beyond the launcher manifest and unique signature matching.
-The overlay uses the current UI text pass, not an explicit world/HUD signal.
-It may appear in menus, miss frames without text, or show messages before final
-game filtering. Do not use on public servers until visibility/filter behavior
+The overlay uses the UI finish pass with an active-player gate. It may
+appear in menus or show messages before final game filtering. Do not use on public servers until visibility/filter behavior
 is verified. No touch history scrolling or custom input in this preview.
+
+
+## 2026-12-16 実機検証
+
+XIG04、LeviLauncher 1.7.1 の Google Play インスタンス 1.26.71.1。
+既存の enable-1.26.70.txt は互換性のため共通。初回のフォント取得方式では
+受信しても HUD が描画されず、内蔵の drawDebugText と共通の文字幅推定に変更。
+NormalTick / LevelDtor で退出後の表示を抑止。追加の定義も上記 BedrockTools 由来。
+テスト用のローカルワールドだけに JavaChatHud を適用。日本語のコマンド応答が
+左下のみに表示され、タッチ入力と退出後の履歴消去を確認。通常発言はサインインが必要。
+他のワールドでは標準 HUD と重複しうる。1.26.70、長文、日本語 IME 確定、
+マルチプレイ、フィルタリング、他 MOD との共存は未検証。

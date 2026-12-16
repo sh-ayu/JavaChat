@@ -8,7 +8,7 @@ lib = Path(sys.argv[1]).resolve()
 pack = root / "resource_pack/JavaChatHud"
 manifest = dict(type="preload-native", name="JavaChat", author="sh-ayu",
                 description="Experimental chat HUD. Enable via config/enable-1.26.70.txt",
-                version="0.1.0", minecraft_versions=["1.26.70.x"], entry=lib.name,
+                version="0.1.0", minecraft_versions=["1.26.70.x", "1.26.71.1"], entry=lib.name,
                 icon="icon.png", overwrite_files=["icon.png"], overwrite_folders=[])
 
 

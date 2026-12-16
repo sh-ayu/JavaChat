@@ -21,8 +21,8 @@ struct Caret { int position; bool visible; };
 using Screen = void* (*)(void*,void*,void*,void*,void*,void*,void*,void*);
 Screen openOriginal{}, closeOriginal{};
 void (*addOriginal)(void*,void*,int){};
-void (*drawOriginal)(void*,void*,Area const&,std::string&&,Color const&,float,
-                     uint8_t,Measure const&,Caret const&){};
+using DebugText = void (*)(void*,Area const&,std::string&&,Color const&,float,
+                            uint8_t,Measure const&,Caret const&);
 void (*finishOriginal)(void*){};
 std::atomic_bool active{}, typing{};
 std::atomic_uint inFlight{};
@@ -30,8 +30,6 @@ struct Guard {
     Guard() { ++inFlight; }
     ~Guard() { --inFlight; }
 };
-thread_local void* fontContext{};
-thread_local void* currentFont{};
 std::mutex queueLock;
 struct Pending { std::string text; double time; int type; };
 std::deque<Pending> pending;
@@ -42,9 +40,26 @@ double seconds() {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+// Gate UI passes on the local player's lifetime. Clear history on the UI
+// thread so the level destructor never mutates the layout while drawing.
+void (*tickOriginal)(void*){};
+void (*levelOriginal)(void*){};
+std::atomic_bool playing{}, resetHistory{};
+void tick(void* player) {
+    Guard guard;
+    if (active && player) playing = true;
+    tickOriginal(player);
+}
+void leave(void* level) {
+    Guard guard;
+    playing = false;
+    resetHistory = true;
+    levelOriginal(level);
+}
+
 void add(void* gui, void* message, int filter) {
     Guard guard;
-    if (active && message) {
+    if (active && playing && message) {
         auto bytes = static_cast<unsigned char const*>(message);
         auto type = *reinterpret_cast<int const*>(bytes);
         if (type >= 1 && type <= 8 && bytes[0xa0] <= 1) {
@@ -66,17 +81,7 @@ void* screen(void* a,void* b,void* c,void* d,void* e,void* f,void* g,void* h) {
     return (opening ? openOriginal : closeOriginal)(a,b,c,d,e,f,g,h);
 }
 
-void draw(void* ctx,void* font,Area const& area,std::string&& text,Color const& color,
-          float alpha,uint8_t alignment,Measure const& measure,Caret const& caret) {
-    Guard guard;
-    if (active) {
-        fontContext = ctx;
-        currentFont = font;
-    }
-    drawOriginal(ctx,font,area,std::move(text),color,alpha,alignment,measure,caret);
-}
-
-void render(void* ctx,void* font) {
+void render(void* ctx) {
     {
         std::unique_lock lock(queueLock);
         if (!pending.empty()) {
@@ -91,20 +96,19 @@ void render(void* ctx,void* font) {
     auto clip = reinterpret_cast<Area(*)(void*)>(resolve(Id::MinecraftUIRenderContextGetFullClippingRectangle))(ctx);
     if (!(clip.left == 0 && clip.top == 0 && clip.right >= 160 && clip.bottom >= 100 &&
           clip.right <= 16384 && clip.bottom <= 16384)) return;
-    auto width = reinterpret_cast<float(*)(void*,void*,std::string const&,float,bool)>(
-        resolve(Id::MinecraftUIRenderContextGetLineLength));
+    auto drawText = reinterpret_cast<DebugText>(resolve(Id::MinecraftUIRenderContextDrawDebugText));
     auto fill = reinterpret_cast<void(*)(void*,Area const&,Color const&,float)>(
         resolve(Id::MinecraftUIRenderContextFillRectangle));
     auto flush = reinterpret_cast<void(*)(void*,float,std::optional<float>)>(
         resolve(Id::MinecraftUIRenderContextFlushText));
     auto view = history.buildView(clip.right,clip.bottom,false,now,config,
-        [&](std::string_view s){return width(ctx,font,std::string(s),config.fontScale,false);});
+        [&](std::string_view s){return estimateTextWidth(s,config.fontScale);});
     for (auto const& line : view.lines) {
         auto r = line.rect;
         Area box{r.x0,r.x1,r.y0,r.y1};
         fill(ctx,box,{0,0,0,1},line.bgAlpha);
         box.left += 2;
-        drawOriginal(ctx,font,box,std::string(line.text),{1,1,1,1},line.textAlpha,0,
+        drawText(ctx,box,std::string(line.text),{1,1,1,1},line.textAlpha,0,
                      {config.fontScale,0,true,false,false},{0,false});
     }
     if (!view.lines.empty()) flush(ctx,0,std::nullopt);
@@ -112,10 +116,13 @@ void render(void* ctx,void* font) {
 
 void finish(void* ctx) {
     Guard guard;
-    if (ctx && ctx == fontContext) {
-        auto font = currentFont;
-        fontContext = currentFont = nullptr;
-        if (active && !typing && font) render(ctx,font);
+    if (active && ctx) {
+        if (resetHistory.exchange(false)) {
+            history.clear();
+            std::lock_guard lock(queueLock);
+            pending.clear();
+        }
+        if (playing && !typing) render(ctx);
     }
     finishOriginal(ctx);
 }
@@ -125,10 +132,11 @@ template<typename T> Hook binding(Id id,T fn,T& original) {
     return {id,reinterpret_cast<void*>(fn),reinterpret_cast<void**>(&original)};
 }
 Hook hooks[]{
+    binding(Id::NormalTick,tick,tickOriginal),
+    binding(Id::LevelDtor,leave,levelOriginal),
     binding(Id::ChatScreenOpen,screen<true>,openOriginal),
     binding(Id::ChatScreenDtor,screen<false>,closeOriginal),
     binding(Id::GuiDataAddMessage,add,addOriginal),
-    binding(Id::MinecraftUIRenderContextDrawText,draw,drawOriginal),
     binding(Id::MinecraftUIRenderContextFinish,finish,finishOriginal)
 };
 
@@ -144,6 +152,7 @@ bool stop() {
     while (inFlight.load()) std::this_thread::yield();
     history.clear();
     pending.clear();
+    playing = resetHistory = false;
     typing = false;
     return ok;
 }
