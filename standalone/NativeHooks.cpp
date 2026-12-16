@@ -404,13 +404,24 @@ struct PendingMessage {
     std::string text;
     double      timestampSec = 0.0;
     int         messageType  = 0;
+    uint64_t    localSeq     = 0; // >0: optimistic local entry (remember its ChatHistory id)
+    uint64_t    replaceSeq   = 0; // >0: echo replacing the optimistic entry with this seq
+};
+struct PendingEcho {
+    uint64_t    seq = 0;
+    std::string message;
+    double      expires = 0.0;
 };
 
 std::mutex                 gQueueMutex;
 std::deque<PendingMessage> gPendingQueue;
+std::deque<PendingEcho>    gPendingEchoes; // guarded by gQueueMutex
+uint64_t                   gNextEchoSeq = 0; // guarded by gQueueMutex
+std::string                gLocalChatName;   // guarded by gQueueMutex
 javachat::ChatHistory      gHistory;
 void* gQueueOwner{}; // guarded by gQueueMutex
 constexpr int kResetWorld = -2;
+thread_local std::vector<std::pair<uint64_t, uint64_t>> tLocalEchoEntries; // seq -> ChatHistory entry id
 bool readInput(void* ctrl, std::string& cur) noexcept {
     if (!ctrl || !isReadable(ctrl, 0xD80)) return false;
     auto const* msg = reinterpret_cast<MsvcString const*>(reinterpret_cast<uint8_t const*>(ctrl) + 0xD60);
@@ -446,6 +457,7 @@ DrawTextSvFn      gOrigDrawTextSv      = nullptr;
 DrawTextStrFn     gOrigDrawTextStr     = nullptr;
 
 thread_local bool                    tInOurDraw               = false;
+thread_local float                   tInputTextOriginX        = 2.0f;
 thread_local std::deque<std::string> tSyntaxPool;
 
 struct ButtonClosure {
@@ -481,13 +493,15 @@ void detourSendChatMessage(void* self) {
     // mScreenModel->leaveScreen(), so invoking the cancel handler afterwards
     // would pop a second screen (hiding the HUD / leaving a black screen).
     bool gameCloses = false;
+    bool normalChat = false;
+    std::string sentText;
     if (self && isReadable(self, 0xDC0)) {
         auto const* base       = reinterpret_cast<uint8_t const*>(self);
         bool const  devConsole = base[0xDB3] != 0;
-        std::string before;
         auto const* msg = reinterpret_cast<MsvcString const*>(base + 0xD60);
-        if (!devConsole && msg->readSafe(before) && !before.empty() && before.front() == '/') {
-            gameCloses = true;
+        if (!devConsole && msg->readSafe(sentText) && !sentText.empty()) {
+            if (sentText.front() == '/') gameCloses = true;
+            else normalChat = true;
         }
     }
     // GuiData is the sole source of displayed messages, including our own.
@@ -496,6 +510,27 @@ void detourSendChatMessage(void* self) {
         trace::record("send.return");
     }
     if (!gActive.load(std::memory_order_acquire) || !self) return;
+
+    // Display normal chat locally right away; the server echo arrives a few hundred ms later
+    // and replaces this entry's text in place instead of appending a duplicate line.
+    if (normalChat) {
+        try {
+            std::lock_guard lock(gQueueMutex);
+            double const now = nowSec();
+            while (!gPendingEchoes.empty() && gPendingEchoes.front().expires < now) gPendingEchoes.pop_front();
+            uint64_t const seq = ++gNextEchoSeq;
+            std::string display = gLocalChatName.empty() ? sentText
+                                                         : ("<" + gLocalChatName + "> " + sentText);
+            gPendingEchoes.push_back(PendingEcho{seq, sentText, now + 20.0});
+            if (gPendingEchoes.size() > 16) gPendingEchoes.pop_front();
+            if (gPendingQueue.size() >= 200 && gPendingQueue.front().messageType != kResetWorld)
+                gPendingQueue.pop_front();
+            if (gPendingQueue.size() < 200)
+                gPendingQueue.push_back(PendingMessage{std::move(display), now, 1, seq, 0});
+            trace::record("local.push", static_cast<long long>(sentText.size()), 1);
+        } catch (...) {
+        }
+    }
 
     if (!gameCloses) {
         if (!gConfig.autoCloseOnSend || !gTargets.chatCancelVtbl || !gTargets.chatCancelInvoke) return;
@@ -630,17 +665,55 @@ void detourGuiAddMessage(void* guiData, void* guiMessage, int profanityFilterCon
             trace::record("message",type,ok);
             if (ok && !text.empty()) {
                 std::lock_guard lock(gQueueMutex);
+                double const now = nowSec();
                 bool const left = isDisconnectNotice(type,text);
                 if (left || (gQueueOwner && guiData != gQueueOwner)) {
                     gPendingQueue.clear();
-                    gPendingQueue.push_back({{},nowSec(),kResetWorld});
+                    gPendingQueue.push_back({{},now,kResetWorld});
+                    gPendingEchoes.clear();
                 }
                 gQueueOwner = left ? nullptr : guiData;
                 if (!left) {
-                    if (gPendingQueue.size() >= 200 && gPendingQueue.front().messageType != kResetWorld)
-                        gPendingQueue.pop_front();
-                    if (gPendingQueue.size()<200)
-                        gPendingQueue.push_back(PendingMessage{std::move(text), nowSec(), type});
+                    bool matched = false;
+                    if (type == 1 && !gPendingEchoes.empty()) {
+                        while (!gPendingEchoes.empty() && gPendingEchoes.front().expires < now)
+                            gPendingEchoes.pop_front();
+                        std::string const plain = javachat::stripFormatting(text);
+                        for (auto it = gPendingEchoes.begin(); it != gPendingEchoes.end(); ++it) {
+                            if (it->expires < now) continue;
+                            auto const& msg = it->message;
+                            if (msg.empty() || plain.size() < msg.size()) continue;
+                            if (plain.compare(plain.size() - msg.size(), msg.size(), msg) != 0) continue;
+                            size_t const prefixLen = plain.size() - msg.size();
+                            if (prefixLen > 0 && plain[prefixLen - 1] != ' ' && plain[prefixLen - 1] != '>')
+                                continue;
+                            std::string username;
+                            auto const* userStr =
+                                reinterpret_cast<MsvcString const*>(bytes + 0x70);
+                            if (userStr->readSafe(username) && !username.empty() && username.size() <= 32) {
+                                bool validName = true;
+                                for (unsigned char ch : username) {
+                                    if (ch < 0x20 || ch == 0x7F) { validName = false; break; }
+                                }
+                                if (validName) gLocalChatName = username;
+                            }
+                            uint64_t const seq = it->seq;
+                            gPendingEchoes.erase(it);
+                            if (gPendingQueue.size() >= 200 && gPendingQueue.front().messageType != kResetWorld)
+                                gPendingQueue.pop_front();
+                            if (gPendingQueue.size() < 200)
+                                gPendingQueue.push_back(PendingMessage{std::move(text), now, type, 0, seq});
+                            matched = true;
+                            trace::record("local.echo", static_cast<long long>(seq), 1);
+                            break;
+                        }
+                    }
+                    if (!matched) {
+                        if (gPendingQueue.size() >= 200 && gPendingQueue.front().messageType != kResetWorld)
+                            gPendingQueue.pop_front();
+                        if (gPendingQueue.size()<200)
+                            gPendingQueue.push_back(PendingMessage{std::move(text), now, type});
+                    }
                 }
             }
         }
@@ -813,10 +886,22 @@ void renderChatOverlay(void* renderCtx) noexcept {
                     gHistory.clear();
                     gLastClosedScene.store(nullptr);
                     gLastOpenScene.store(nullptr);
+                    tLocalEchoEntries.clear();
                     clearPopup();
                     trace::record("world.reset");
+                } else if (m.replaceSeq != 0) {
+                    bool replaced = false;
+                    for (auto it = tLocalEchoEntries.begin(); it != tLocalEchoEntries.end(); ++it) {
+                        if (it->first == m.replaceSeq) {
+                            replaced = gHistory.replaceMessageText(it->second, m.text);
+                            tLocalEchoEntries.erase(it);
+                            break;
+                        }
+                    }
+                    if (!replaced) gHistory.pushMessage(m.text, m.timestampSec, gConfig, m.messageType);
                 } else {
-                    gHistory.pushMessage(m.text, m.timestampSec, gConfig, m.messageType);
+                    uint64_t const id = gHistory.pushMessage(m.text, m.timestampSec, gConfig, m.messageType);
+                    if (m.localSeq != 0 && id != 0) tLocalEchoEntries.push_back({m.localSeq, id});
                 }
             }
         }
@@ -894,7 +979,7 @@ void renderPopup(void* ctx) noexcept {
         if (!font || !(clip.x1 >= 160 && clip.y1 >= 100 && clip.x1 <= 16384 && clip.y1 <= 16384)) return;
         auto scale = gConfig.fontScale;
         auto width = [scale](std::string_view t) { return javachat::estimateTextWidth(t, scale); };
-        popup.layout = popup.state.buildLayout(clip.x1, clip.y1, 2.f, scale, width);
+        popup.layout = popup.state.buildLayout(clip.x1, clip.y1, tInputTextOriginX, scale, width);
         auto const& layout = popup.layout;
         if (!layout.visible) return;
         float pageWidth = 0;
@@ -942,6 +1027,17 @@ void detourDrawTextSv(
         if (void* pixelFont = resolveChatFont(ctx)) {
             font = pixelFont;
         }
+        if (!text.empty()) {
+            tInputTextOriginX = rect.x0;
+            if (trace::enabled) {
+                static thread_local long long lastOrigin = -999999;
+                long long const ox = static_cast<long long>(rect.x0 * 100.0f);
+                if (ox != lastOrigin) {
+                    lastOrigin = ox;
+                    trace::record("input.x", ox, static_cast<long long>(rect.y0 * 100.0f));
+                }
+            }
+        }
         if (!text.empty() && text.front() == '/') {
             try {
                 std::string colored = javachat::formatJavaCommandSyntax(text, {}, true, true);
@@ -980,7 +1076,9 @@ void detourDrawTextStr(
             font = pixelFont;
         }
         std::string plain;
-        if (gOrigDrawTextSv && text->readSafe(plain) && !plain.empty() && plain.front() == '/') {
+        bool const readable = text->readSafe(plain);
+        if (readable && !plain.empty()) tInputTextOriginX = rect.x0;
+        if (gOrigDrawTextSv && readable && !plain.empty() && plain.front() == '/') {
             try {
                 std::string colored = javachat::formatJavaCommandSyntax(plain, {}, true, true);
                 if (!colored.empty()) {

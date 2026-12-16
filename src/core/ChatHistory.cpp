@@ -174,7 +174,7 @@ bool ChatHistory::hasVisibleClosedMessages(double nowSec, ChatConfig const& cfg)
     return computeFadeAlpha(nowSec - mEntries.back().receivedAtSec, false, cfg) > 0.001f;
 }
 
-void ChatHistory::pushMessage(
+uint64_t ChatHistory::pushMessage(
     std::string_view  fullText,
     double            nowSec,
     ChatConfig const& cfg,
@@ -182,7 +182,7 @@ void ChatHistory::pushMessage(
     std::string_view  timestampPrefix,
     std::string_view  headKey
 ) {
-    if (fullText.empty()) return;
+    if (fullText.empty()) return 0;
 
     if (cfg.compactDuplicates && !mEntries.empty() && mEntries.back().rawText == fullText
         && mEntries.back().messageType == messageType && mEntries.back().headKey == headKey) {
@@ -193,11 +193,12 @@ void ChatHistory::pushMessage(
         if (mScrollLines > 0 && mAnchoredEntryId != 0) {
             mAnchorPending = true;
         }
-        return;
+        return back.id;
     }
 
     ChatEntry entry;
     entry.id            = mNextId++;
+    uint64_t const entryId = entry.id;
     entry.rawText.assign(fullText);
     entry.plainText     = stripFormatting(fullText);
     entry.timestampText.assign(timestampPrefix);
@@ -221,6 +222,22 @@ void ChatHistory::pushMessage(
     } else if (mScrollLines > 0) {
         ++mScrollLines;
     }
+    return entryId;
+}
+
+bool ChatHistory::replaceMessageText(uint64_t id, std::string_view fullText) {
+    if (id == 0 || fullText.empty()) return false;
+    for (auto& entry : mEntries) {
+        if (entry.id != id) continue;
+        if (entry.rawText == fullText) return true;
+        entry.rawText    = std::string(fullText);
+        entry.plainText  = stripFormatting(fullText);
+        entry.firstUrl   = extractFirstUrl(fullText);
+        entry.cachedWrappedLines.clear();
+        entry.cachedMaxWidth = -1.0f;
+        return true;
+    }
+    return false;
 }
 
 size_t ChatHistory::syncFromGuiMessages(

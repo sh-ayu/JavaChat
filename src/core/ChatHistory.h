@@ -118,7 +118,8 @@ public:
     );
 
     // Push a single message directly (also used by tests / local notices).
-    void pushMessage(
+    // Returns the id of the appended (or compacted) entry, or 0 when empty.
+    uint64_t pushMessage(
         std::string_view  fullText,
         double            nowSec,
         ChatConfig const& cfg,
@@ -126,6 +127,9 @@ public:
         std::string_view  timestampPrefix = {},
         std::string_view  headKey         = {}
     );
+
+    // Rewrite an existing entry's formatted text in place (used to reconcile an optimistic local echo).
+    bool replaceMessageText(uint64_t id, std::string_view fullText);
 
     // Clear all stored messages and reset scroll.
     void clear() noexcept;

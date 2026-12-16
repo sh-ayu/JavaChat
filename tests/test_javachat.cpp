@@ -1491,6 +1491,24 @@ int main() {
         CHECK(layout.visible && layout.rows.size()==2);
         CHECK(standalone::completionSuffix("/gamemode s",state.selectedToken())=="urvival");
     }
+    {
+        javachat::ChatConfig cfg;
+        cfg.compactDuplicates = false;
+        javachat::ChatHistory hist;
+        uint64_t const id = hist.pushMessage("hello", 1.0, cfg, 1);
+        CHECK(id != 0);
+        CHECK(hist.entries().size() == 1);
+        CHECK(hist.entries().back().rawText == "hello");
+        CHECK(hist.replaceMessageText(id, "\xC2\xA7" "f<Steve> hello"));
+        CHECK(hist.entries().size() == 1);
+        CHECK(hist.entries().back().rawText == "\xC2\xA7" "f<Steve> hello");
+        CHECK(hist.entries().back().plainText == "<Steve> hello");
+        CHECK(!hist.replaceMessageText(999999, "nope"));
+        auto measure = [](std::string_view sv) { return javachat::estimateTextWidth(sv, 1.0f); };
+        auto view = hist.buildView(640, 360, true, 1.1, cfg, measure);
+        CHECK(!view.lines.empty());
+        CHECK(javachat::stripFormatting(view.lines.back().text).find("<Steve> hello") != std::string::npos);
+    }
     CHECK(standalone::hideVanillaHint("/gamemode", "/gamemode <gameMode: int> [player: target]"));
     CHECK(standalone::hideVanillaHint("/gamemode ", "adventure"));
     CHECK(standalone::hideVanillaHint("/gamemode ", "a"));
