@@ -27,6 +27,14 @@
             },
             version = "v1.13.2"
         },
+        ["nlohmann_json#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "287f3883bdd54c27ffafd44aba549dacd1dca795",
+                url = "https://gitlab.com/tboox/xmake-repo.git"
+            },
+            version = "v3.12.0"
+        },
         ["preloader#f56260b5"] = {
             branch = "@default",
             version = "@default"

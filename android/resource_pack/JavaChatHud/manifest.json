@@ -1,18 +1,18 @@
 {
  "format_version": 2,
  "header": {
-  "name": "JavaChat UI (optional)",
-  "description": "Java-style chat HUD and input bar. Disable this pack to restore the vanilla chat UI.",
+  "name": "JavaChat UI",
+  "description": "Managed by LeviLauncher. Disable JavaChat and restart to restore vanilla chat.",
   "uuid": "10eb0fb0-cc97-4944-bd02-b7e9f8529e9f",
   "version": [
    0,
    8,
-   0
+   1
   ],
   "min_engine_version": [
    1,
-   21,
-   0
+   26,
+   70
   ]
  },
  "modules": [
@@ -22,7 +22,7 @@
    "version": [
     0,
     8,
-    0
+    1
    ]
   }
  ]

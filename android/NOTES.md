@@ -2,7 +2,7 @@
 
 ## Decisions (2026-12-16)
 
-- Target: Minecraft Bedrock **1.26.70** (arm64-v8a) on LeviLauncher Android. This matches the
+- Target: Minecraft Bedrock **1.26.71.1** (arm64-v8a) on LeviLauncher Android. This matches the
   Android mod scene (BedrockTools, Uranium Client, LHolo) and lets us reuse known signatures.
 - Loader: **preloader-android** (`LiteLDev/preloader-android`), packaged as a `.mcmod`
   (`"type": "preload-native"`). LeviLamina has no Android release, and the Android variants of
@@ -19,11 +19,20 @@
   `#plugins` forum. BedrockTools ships Chat Heads and Chat Timestamps, which hook the same
   text drawing, so test them side by side.
 
-## Phase 1 scope
+## 0.2.1 å‹•ä½œæ¡ä»¶ã¨å¾©æ—§
 
-Java-style chat history on the HUD only: capture messages, draw the bottom-left overlay with
-fade-out, hide the vanilla HUD chat. Keep the vanilla chat screen for typing (soft keyboard,
-send button). Touch scrolling and the command suggestion popup come later.
+LeviLauncher Android ã§ JavaChat.mcmod ã¾ãŸã¯ JavaChat.levipack ã®ä¸€æ–¹ã ã‘ã‚’å°å…¥ã€‚
+åŒæ¢±ãƒ‘ãƒƒã‚¯ã¯å…¨ãƒ¯ãƒ¼ãƒ«ãƒ‰ã«é©ç”¨ã•ã‚Œã‚‹ã€‚æ‰‹å‹•ãƒ‘ãƒƒã‚¯ã‚’ä½µç”¨ã—ãªã„ã€‚
+è¡¨ç¤ºãŒæ¶ˆãˆãŸå ´åˆã¯ãƒ©ãƒ³ãƒãƒ£ãƒ¼ã§ MOD ã‚’ç„¡åŠ¹åŒ–ã—ã¦å†èµ·å‹•ã™ã‚‹ã€‚
+æ‰‹å‹•ã§å°å…¥ã—ãŸæ—§ãƒ‘ãƒƒã‚¯ãŒæ®‹ã£ã¦ã„ã‚Œã°åˆ¥é€”è§£é™¤ã™ã‚‹ã€‚
+MOD ã® config/config.json ã§ HUD ã®ä½ç½®ãƒ»å¹…ãƒ»é€æ˜åº¦ãƒ»ãƒ•ã‚§ãƒ¼ãƒ‰ç­‰ã‚’å¤‰æ›´å¯èƒ½ã€‚
+ç„¡åŠ¹åŒ–ã¯ãƒ©ãƒ³ãƒãƒ£ãƒ¼å´ã§è¡Œã†ã€‚UI ãƒ‘ãƒƒã‚¯ã¯ãƒã‚¤ãƒ†ã‚£ãƒ–å´ã¨ç‹¬ç«‹ã—ã¦é©ç”¨ã•ã‚Œã‚‹ãŸã‚ã€
+åˆæœŸåŒ–å¤±æ•—æ™‚ã«è‡ªå‹•è§£é™¤ã•ã‚Œã‚‹ä¿è¨¼ã¯ãªã„ã€‚
+metadata/profile.json ã® versionName ãŒ 1.26.71.1 ã®å ´åˆã®ã¿æœ‰åŠ¹ã€‚
+GuiMessage ã®ã‚ªãƒ•ã‚»ãƒƒãƒˆã¯åŒç‰ˆ arm64 ç”¨ã€‚ç½²åãŒä¸€è‡´ã—ãªã„å ´åˆã¯èµ·å‹•ã‚’æ‹’å¦ã€‚
+åœæ­¢å¾…æ©Ÿä¸Šé™ã¯ 500msã€‚è§£é™¤å¤±æ•—æ™‚ã¯çŠ¶æ…‹ã‚’ä¿æŒã—ã¦æ¬¡ã®åœæ­¢ã§å†è©¦è¡Œã™ã‚‹ã€‚
+NODELETE ã‚’è¨­å®šã—ã¦ã„ã‚‹ãŸã‚æ›´æ–°å¾Œã¯ã‚²ãƒ¼ãƒ ãƒ—ãƒ­ã‚»ã‚¹ã‚’å†èµ·å‹•ã™ã‚‹ã€‚
+ä»¥ä¸‹ã®å®Ÿæ©Ÿæ¤œè¨¼ã¯æ—§ç‰ˆã®è¨˜éŒ²ã€‚0.2.1 ã®ä¸Šæ›¸ãæ›´æ–°ãƒ»å®Ÿæ©Ÿå‹•ä½œã¯æœªç¢ºèªã€‚
 
 ## Build environment
 
@@ -41,47 +50,6 @@ send button). Touch scrolling and the command suggestion popup come later.
   changing the global git config.
 - Verified 2026-12-16: BedrockTools 1.5.17 builds with this setup into an ELF64 AArch64
   `libBedrockTools.so` and `BedrockTools.mcmod`.
-
-## Still needed
-
-- An Android device with LeviLauncher and Minecraft 1.26.70, connected over USB debugging.
-  Signatures and offsets can only be confirmed in game.
-
-## ARM64 preview (2026-12-16)
-
-Run both xmake commands above from android/ with Python 3 on PATH. The explicit
--P . prevents selection of the Windows project. Output: build/android/arm64-v8a/release/.
-The ABI references and the original nine patterns match QYCottage/BedrockTools
-4e44324d215987e1bef5cbe249151c844b678d1d. See THIRD_PARTY_NOTICES.md.
-
-Install JavaChat.mcmod only on a 1.26.70 test instance. On first launch it is off.
-Exit, change enable-1.26.70.txt in the mod config directory to on, and restart.
-Check adb logcat -s JavaChat for HUD enabled or resolution failures. First use a
-local test world. Check messages, wrapping, fade, touchscreen input and send,
-menus, world changes, chat visibility/filter settings and BedrockTools conflicts.
-Only after confirming the overlay, optionally activate JavaChatHud.mcpack to
-hide the vanilla HUD copy. This pack works independently, including if hooks fail.
-To recover, deactivate the pack first, then turn the flag off or disable the mod.
-
-Verified on PC: Windows shared logic tests 458/458, NDK release build, 16 KiB
-ELF segment alignment and archive contents. Initial build had no device attached. No runtime
-version API check beyond the launcher manifest and unique signature matching.
-The overlay uses the UI finish pass with an active-player gate. It may
-appear in menus or show messages before final game filtering. Do not use on public servers until visibility/filter behavior
-is verified. No touch history scrolling or custom input in this preview.
-
-
-## 2026-12-16 À‹@ŒŸØ
-
-XIG04ALeviLauncher 1.7.1 ‚Ì Google Play ƒCƒ“ƒXƒ^ƒ“ƒX 1.26.71.1B
-Šù‘¶‚Ì enable-1.26.70.txt ‚ÍŒİŠ·«‚Ì‚½‚ß‹¤’ÊB‰‰ñ‚ÌƒtƒHƒ“ƒgæ“¾•û®‚Å‚Í
-óM‚µ‚Ä‚à HUD ‚ª•`‰æ‚³‚ê‚¸A“à‘ ‚Ì drawDebugText ‚Æ‹¤’Ê‚Ì•¶š•„’è‚É•ÏXB
-NormalTick / LevelDtor ‚Å‘ŞoŒã‚Ì•\¦‚ğ—}~B’Ç‰Á‚Ì’è‹`‚àã‹L BedrockTools —R—ˆB
-ƒeƒXƒg—p‚Ìƒ[ƒJƒ‹ƒ[ƒ‹ƒh‚¾‚¯‚É JavaChatHud ‚ğ“K—pB“ú–{Œê‚ÌƒRƒ}ƒ“ƒh‰“š‚ª
-¶‰º‚Ì‚İ‚É•\¦‚³‚êAƒ^ƒbƒ`“ü—Í‚Æ‘ŞoŒã‚Ì—š—ğÁ‹‚ğŠm”FB’Êí”­Œ¾‚ÍƒTƒCƒ“ƒCƒ“‚ª•K—vB
-‘¼‚Ìƒ[ƒ‹ƒh‚Å‚Í•W€ HUD ‚Æd•¡‚µ‚¤‚éB1.26.70A’·•¶A“ú–{Œê IME Šm’èA
-ƒ}ƒ‹ƒ`ƒvƒŒƒCAƒtƒBƒ‹ƒ^ƒŠƒ“ƒOA‘¼ MOD ‚Æ‚Ì‹¤‘¶‚Í–¢ŒŸØB
-
 
 ## 2026-12-16 chat UI pack revision (verified in-game on 1.26.71.1)
 

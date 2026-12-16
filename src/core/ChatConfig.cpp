@@ -35,6 +35,7 @@ bool parseFiniteDouble(std::string const& text, double& out) {
     out = parsed;
     return true;
 #else
+    if (!text.empty() && text.front() == '+') return false;
     std::istringstream in(text);
     in.imbue(std::locale::classic());
     double parsed = 0.0;

@@ -44,6 +44,7 @@ struct FixedByte {
 struct Pattern {
     SignatureDefinition const* definition = nullptr;
     std::size_t                size         = 0;
+    bool hasAnchor = false;
     std::size_t                anchorOffset = 0;
     std::uint32_t              anchor       = 0;
     std::vector<FixedByte>     fixedBytes;
@@ -70,7 +71,8 @@ Pattern compile(SignatureDefinition const& definition) {
         }
         ++result.size;
         if (result.size % instructionSize == 0) {
-            if (fixedCount == instructionSize && result.anchor == 0) {
+            if (fixedCount == instructionSize && !result.hasAnchor) {
+                result.hasAnchor = true;
                 result.anchor       = word;
                 result.anchorOffset = result.size - instructionSize;
             }
@@ -88,7 +90,7 @@ struct Scan {
     explicit Scan(std::string_view name) : library(name), buckets(bucketCount) {
         for (auto const& definition : definitions) {
             auto pattern = compile(definition);
-            if (pattern.anchor) buckets[bucket(pattern.anchor)].push_back(std::move(pattern));
+            if (pattern.hasAnchor) buckets[bucket(pattern.anchor)].push_back(std::move(pattern));
         }
     }
 
