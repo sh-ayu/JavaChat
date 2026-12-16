@@ -162,19 +162,9 @@ class Mod {
 public:
     static Mod& instance() { static Mod m; return m; }
     bool load(pl::mod::ModContext&) { return true; }
-    bool enable(pl::mod::ModContext& ctx) {
+    bool enable(pl::mod::ModContext&) {
         if (active) return true;
         for (auto& h : hooks) if (h.installed) return false;
-        auto path = ctx.configDir() / "enable-1.26.70.txt";
-        std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(),ec);
-        if (!std::filesystem::exists(path,ec)) std::ofstream(path) << "off\n";
-        std::string value;
-        std::ifstream(path) >> value;
-        if (value != "on") {
-            __android_log_print(ANDROID_LOG_INFO,"JavaChat","Disabled: %s",path.c_str());
-            return true;
-        }
         if (!resolveAll()) {
             for (size_t i=0;i<SignatureCount;++i) {
                 auto id = static_cast<Id>(i);

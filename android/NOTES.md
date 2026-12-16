@@ -123,3 +123,25 @@ NormalTick / LevelDtor Ç≈ëﬁèoå„ÇÃï\é¶Çó}é~ÅBí«â¡ÇÃíËã`Ç‡è„ãL BedrockTools óRóàÅ
   the left of the input bar (textures/ui/jchat_close.png, pressed id
   button.menu_exit). Verified on device: tapping x closes the chat screen both
   with the keyboard hidden and with Gboard open.
+
+
+## 2026-12-16 auto-bundled UI pack (mod 0.2.0)
+
+- LeviLauncher Android's BundledResourcePackInstaller syncs resource packs placed
+  in a mod at resources/minecraft_resource_packs/<pack>/ on launch: for enabled,
+  loaded mods it copies each pack to <gameData>/resource_packs/levilauncher_rp_<uuid>
+  and merges the pack id + version into <gameData>/minecraftpe/global_resource_packs.json.
+  The JavaChat mod package now bundles JavaChatHud that way, so no manual
+  resource-pack activation is needed.
+- Removed the enable-1.26.70.txt gate from AndroidMod.cpp: the mod (and therefore
+  its bundled UI pack) activates whenever the mod is enabled and loaded in
+  LeviLauncher. Recovery: disable or uninstall JavaChat in LeviLauncher; the
+  launcher removes the managed pack and its global_resource_packs.json entry.
+- Verified on device (1.26.71.1, test world world_resource_packs.json = [] and
+  no per-world pack folder): LeviLauncher created global_resource_packs.json with
+  JavaChatHud [0,8,0] and resource_packs/levilauncher_rp_10eb0fb0-..., the mod
+  logged HUD enabled with enable-1.26.70.txt deleted, the chat screen showed the
+  dark bar with x / arrow, and a sent message appeared once in the JavaChat HUD.
+- package.py now emits JavaChat.mcmod and JavaChat.levipack (same contents,
+  including resources/minecraft_resource_packs/JavaChatHud); JavaChatHud.mcpack
+  remains as a standalone manual pack for other setups.
