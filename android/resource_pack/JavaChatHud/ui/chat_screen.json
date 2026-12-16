@@ -56,6 +56,37 @@
    1
   ]
  },
+ "jchat_close_image": {
+  "type": "image",
+  "size": [
+   14,
+   14
+  ],
+  "texture": "textures/ui/jchat_close",
+  "color": [
+   1,
+   1,
+   1,
+   1
+  ]
+ },
+ "jchat_close_button@chat.small_button": {
+  "size": [
+   28,
+   24
+  ],
+  "$button_content": "chat.jchat_close_image",
+  "$pressed_button_name": "button.menu_exit",
+  "$focus_override_left": "",
+  "$default_button_texture": "",
+  "$hover_button_texture": "textures/ui/button_borderless_imagelesshoverbg",
+  "$pressed_button_texture": "textures/ui/button_borderless_imagelesshoverbg",
+  "$locked_button_texture": "",
+  "$default_state_border_visible": false,
+  "$hover_state_border_visible": false,
+  "$pressed_state_border_visible": false,
+  "$locked_state_border_visible": false
+ },
  "jchat_send_button@chat.small_button": {
   "size": [
    28,
@@ -140,6 +171,9 @@
      ],
      "layer": 1,
      "controls": [
+      {
+       "close_button@chat.jchat_close_button": {}
+      },
       {
        "text_box@chat.jchat_text_edit_box": {}
       },
