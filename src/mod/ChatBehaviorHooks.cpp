@@ -29,6 +29,7 @@
 #include <mc/client/game/ClientInstance.h>
 #include <mc/client/gui/CaretMeasureData.h>
 #include <mc/client/gui/Font.h>
+#include <mc/client/gui/GuiData.h>
 #include <mc/client/gui/TextAlignment.h>
 #include <mc/client/gui/TextMeasureData.h>
 #include <mc/client/gui/ViewRequest.h>
@@ -623,6 +624,18 @@ void ChatBehaviorHooks::onChatAddStaticScreenVarsAfter(
         auto const* chatCtrl = static_cast<::ChatScreenController const*>(ctrl);
         bool const  useJchat = !chatCtrl->mIsDevConsole && mEnabled.load(std::memory_order_relaxed);
         globalVars["$jchat_enabled"] = ::Json::Value(useJchat);
+        if (useJchat) {
+            auto client = ll::service::getClientInstance();
+            if (client) {
+                auto guiData = client.value().getGuiData();
+                if (!guiData.get().get()) return;
+                // The JSON-UI layout resolves a size variable as a whole array.
+                ::Json::Value size(::Json::ValueType::ArrayValue);
+                size.append(::Json::Value("100% - 4px"));
+                size.append(::Json::Value(static_cast<int>(chatInputHeight(guiData->getGuiScale()))));
+                globalVars["$jchat_input_size"] = std::move(size);
+            }
+        }
     } catch (...) {
     }
 }

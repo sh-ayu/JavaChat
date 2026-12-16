@@ -294,6 +294,21 @@ TextComponent* findDisplayTextComponent(
     }
 }
 
+std::optional<std::pair<float, float>> readJavaChatInputSize(UIControl const& label) noexcept {
+    auto clip = label.mParent.lock();
+    if (!clip || clip->mName.get() != "clipper_panel") return std::nullopt;
+    auto centering = clip->mParent.lock();
+    auto editBox = centering ? centering->mParent.lock() : nullptr;
+    auto bar = editBox ? editBox->mParent.lock() : nullptr;
+    if (!bar || bar->mName.get() != "jchat_input_bar") return std::nullopt;
+    float const barHeight = static_cast<glm::vec2 const&>(bar->mSize).y;
+    float const clipHeight = static_cast<glm::vec2 const&>(clip->mSize).y;
+    if (!std::isfinite(barHeight) || !std::isfinite(clipHeight) || barHeight <= 0.0f || clipHeight <= 0.0f) {
+        return std::nullopt;
+    }
+    return std::pair{barHeight, clipHeight};
+}
+
 } // namespace
 
 JavaChatMod& JavaChatMod::instance() noexcept {
@@ -869,7 +884,26 @@ void JavaChatMod::renderChatLayer(ll::event::render::UIRenderEvent& event, bool 
                 std::lock_guard lock(mMutex);
                 mCachedDisplayTextScreen = &event.screenView();
                 mCachedDisplayTextCtrl   = displayCtrl;
+                mChatInputBarHeight     = kInputBarHeight;
                 if (mConfig.enabled && chatCtrl && !chatCtrl->mIsDevConsole) {
+                    if (displayComp) {
+                        if (auto size = readJavaChatInputSize(*displayCtrl)) {
+                            auto const [barHeight, clipHeight] = *size;
+                            mChatInputBarHeight = barHeight;
+                            float const textScale = chatInputTextScale(barHeight, clipHeight);
+                            displayComp->mFontScaleFactor = textScale;
+                            if (mSelf && mLastLoggedInputSize != size) {
+                                mLastLoggedInputSize = size;
+                                auto guiData = client.getGuiData();
+                                float const guiScale = guiData.get().get() ? guiData->getGuiScale() : 0.0f;
+                                mSelf->getLogger().info(
+                                    "JavaChat input: guiScale={:.2f}, requestedHeight={:.0f}, barHeight={:.0f}, "
+                                    "clipHeight={:.0f}, textScale={:.2f}",
+                                    guiScale, chatInputHeight(guiScale), barHeight, clipHeight, textScale
+                                );
+                            }
+                        }
+                    }
                     if (mInputAllSelected && curMsg != mSelectedTextSnapshot) {
                         if (auto ins = extractInsertedTextAfterSelectAll(mSelectedTextSnapshot, curMsg)) {
                             mInputAllSelected = false;
@@ -1089,7 +1123,9 @@ void JavaChatMod::renderChatOverlayPass(ll::event::render::AfterUIRenderEvent& e
                 float const inputScale =
                     (geom.valid && geom.fontScale > 0.1f) ? geom.fontScale : cfgCopy.fontScale;
                 auto measure = ChatRenderer::makeMeasureFn(ctx, fontSet, inputScale);
-                layout       = mSuggestions.buildLayout(sw, sh, localInputX, inputScale, measure);
+                float const inputHeight =
+                    mCachedDisplayTextScreen == &event.screenView() ? mChatInputBarHeight : kInputBarHeight;
+                layout = mSuggestions.buildLayout(sw, sh, localInputX, inputScale, measure, inputHeight);
 
                 if (auto mouse = getGuiMousePos(sw, sh)) {
                     bool const moved = (std::fabs(mouse->first - mLastHoverMouseX) > 0.5f)
@@ -1099,7 +1135,9 @@ void JavaChatMod::renderChatOverlayPass(ll::event::render::AfterUIRenderEvent& e
                         mLastHoverMouseY = mouse->second;
                         if (auto hitRow = CommandSuggestionState::hitTestRow(layout, mouse->first, mouse->second)) {
                             if (mSuggestions.setSelectedIndex(*hitRow)) {
-                                layout = mSuggestions.buildLayout(sw, sh, localInputX, inputScale, measure);
+                                layout = mSuggestions.buildLayout(
+                                    sw, sh, localInputX, inputScale, measure, inputHeight
+                                );
                             }
                         }
                     }

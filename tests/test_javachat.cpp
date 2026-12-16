@@ -893,6 +893,20 @@ void testCommandSuggestions() {
     CHECK(layout.visible);
     CHECK(layout.rows.size() == 2);
     CHECK_NEAR(layout.popupRect.y1, 180.0f - 15.0f, 0.01f);
+    CHECK_NEAR(chatInputHeight(3.0f), 12.0f, 0.01f);
+    CHECK_NEAR(chatInputHeight(2.0f), 18.0f, 0.01f);
+    CHECK_NEAR(chatInputHeight(1.5f), 24.0f, 0.01f);
+    CHECK_NEAR(chatInputHeight(1.0f), 36.0f, 0.01f);
+    CHECK_NEAR(chatInputHeight(0.5f), 72.0f, 0.01f);
+    CHECK_NEAR(chatInputHeight(0.25f), 72.0f, 0.01f);
+    CHECK_NEAR(chatInputHeight(0.0f), 12.0f, 0.01f);
+    CHECK_NEAR(chatInputTextScale(12.0f, 12.0f), 1.0f, 0.01f);
+    CHECK_NEAR(chatInputTextScale(24.0f, 24.0f), 2.0f, 0.01f);
+    CHECK_NEAR(chatInputTextScale(24.0f, 12.0f), 1.0f, 0.01f);
+    CHECK_NEAR(chatInputTextScale(12.0f, 24.0f), 1.0f, 0.01f);
+    auto enlarged = state.buildLayout(360.0f, 180.0f, 4.0f, 3.0f, mono6, chatInputHeight(1.0f));
+    CHECK(enlarged.visible);
+    CHECK_NEAR(enlarged.popupRect.y1, 180.0f - 39.0f, 0.01f);
     CHECK_NEAR(layout.popupRect.height(), 24.0f, 0.01f);
     // "/" is 6px at 4.0 -> token starts at 10.0, padLeft 1.0 -> x0 == 9.0, width == 8*6 + 1 + 2 = 51.0.
     CHECK_NEAR(layout.popupRect.x0, 9.0f, 0.01f);

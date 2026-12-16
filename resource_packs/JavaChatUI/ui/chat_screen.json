@@ -7,6 +7,7 @@
     "close_on_player_hurt": true,
     "send_telemetry": false,
     "$jchat_enabled|default": true,
+    "$jchat_input_size|default": ["100% - 4px", 12],
     "$jchat_font_type|default": "default",
     "$screen_content": "chat.jchat_screen_router",
     "$screen_bg_content": "chat.jchat_bg_router",
@@ -81,7 +82,7 @@
   "jchat_text_edit_box@common.text_edit_box": {
     "anchor_from": "top_left",
     "anchor_to": "top_left",
-    "size": ["100%", 12],
+    "size": ["100%", "100%"],
     "max_length": "$max_text_edit_length",
     "always_listening": true,
     "$text_box_name": "#message_text_box",
@@ -92,7 +93,8 @@
     "$text_box_tts_header": "accessibility.chat.tts.textboxTitle",
     "$text_background_default": "chat.jchat_input_bg",
     "$text_background_hover": "chat.jchat_input_bg_hover",
-    "$text_edit_clipping_panel_size": ["100% + 2px", 12],
+    // common.text_edit_box's centering panel is 4 units shorter than the edit box.
+    "$text_edit_clipping_panel_size": ["100% + 2px", "100% + 4px"],
     "$text_offset": [-1, 0],
     "$text_edit_box_label_offset": [0, 0],
     "$shadow": true,
@@ -262,7 +264,7 @@
     ],
     "controls": [
       {
-        "chat_bottom_panel@chat.jchat_bottom_panel": {
+        "jchat_input_bar@chat.jchat_bottom_panel": {
           "layer": 2
         }
       }
@@ -275,8 +277,8 @@
     "anchor_from": "bottom_left",
     "anchor_to": "bottom_left",
     "offset": [2, -2],
-    "size": ["100% - 4px", 12],
-    "min_size": ["100% - 4px", 12],
+    "size": "$jchat_input_size",
+    "min_size": "$jchat_input_size",
     "controls": [
       {
         "text_box@chat.jchat_text_edit_box": {}

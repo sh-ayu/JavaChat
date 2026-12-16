@@ -790,12 +790,25 @@ std::optional<SuggestionApplyResult> CommandSuggestionState::applyByClick(int it
     return SuggestionApplyResult{std::move(applied), true};
 }
 
+float chatInputHeight(float guiScale) noexcept {
+    constexpr float minimumDisplayHeight = 36.0f;
+    if (!std::isfinite(guiScale) || guiScale <= 0.0f) return kInputBarHeight;
+    return std::max(kInputBarHeight, std::ceil(minimumDisplayHeight / std::max(guiScale, 0.5f)));
+}
+
+float chatInputTextScale(float barHeight, float clipHeight) noexcept {
+    if (!std::isfinite(barHeight) || !std::isfinite(clipHeight)) return 1.0f;
+    // Keep the original glyph-to-clip ratio, using whichever control is shorter.
+    return std::clamp(std::min(barHeight, clipHeight) / kInputBarHeight, 1.0f, 6.0f);
+}
+
 SuggestionPopupLayout CommandSuggestionState::buildLayout(
     float                screenW,
     float                screenH,
     float                inputTextOriginX,
     float                fontScale,
-    TextMeasureFn const& measure
+    TextMeasureFn const& measure,
+    float                inputBarHeight
 ) const {
     SuggestionPopupLayout layout;
     if (mItems.empty() || !(screenW > 0.0f && screenH > 0.0f)) return layout;
@@ -828,7 +841,7 @@ SuggestionPopupLayout CommandSuggestionState::buildLayout(
     float const rowH     = std::max(kSuggestionRowHeight, std::round(12.0f * safeScale));
     float const popupH   = static_cast<float>(visCount) * rowH;
 
-    float const y1 = screenH - (kInputBarBottomMargin + kInputBarHeight + kPopupGapAboveInput);
+    float const y1 = screenH - (kInputBarBottomMargin + inputBarHeight + kPopupGapAboveInput);
     float const y0 = std::max(2.0f, y1 - popupH);
     float const x0 = std::clamp(tokenStartX - kPopupPadLeft, 2.0f, std::max(2.0f, screenW - popupW - 2.0f));
     float const x1 = std::min(screenW - 2.0f, x0 + popupW);

@@ -21,6 +21,9 @@ inline constexpr float kPopupPadLeft          = 1.0f;
 inline constexpr float kPopupPadRight         = 2.0f;
 inline constexpr float kPopupBgAlpha          = 0.82f;
 
+float chatInputHeight(float guiScale) noexcept;
+float chatInputTextScale(float barHeight, float clipHeight) noexcept;
+
 struct ActiveTokenSpan {
     size_t startByte      = 0;
     size_t endByte        = 0;
@@ -134,7 +137,8 @@ public:
         float                screenH,
         float                inputTextOriginX,
         float                fontScale,
-        TextMeasureFn const& measure
+        TextMeasureFn const& measure,
+        float                inputBarHeight = kInputBarHeight
     ) const;
 
     static std::optional<int> hitTestRow(SuggestionPopupLayout const& layout, float mx, float my) noexcept;

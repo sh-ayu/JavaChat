@@ -144,6 +144,8 @@ private:
     std::optional<bool>             mLastHudSyncedEnabled;
     ScreenView const*               mCachedDisplayTextScreen = nullptr;
     std::weak_ptr<UIControl>        mCachedDisplayTextCtrl;
+    float                           mChatInputBarHeight       = kInputBarHeight;
+    std::optional<std::pair<float, float>> mLastLoggedInputSize;
 
     std::atomic<bool>      mShutdown{true};
     std::atomic<bool>      mChatOpen{false};
