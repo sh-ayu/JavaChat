@@ -172,15 +172,16 @@ struct CaretMeasureData {
 // Resolved native targets
 struct ResolvedTargets {
     // ChatScreenController
-    uintptr_t sendChatMessageFn        = 0;
-    uintptr_t chatCancelVtbl           = 0;
-    uintptr_t chatCancelInvoke         = 0;
-    uintptr_t chatAutoCompleteVtbl     = 0;
-    uintptr_t chatAutoCompleteInvoke   = 0;
-    uintptr_t chatAutoCompleteBackVtbl = 0;
+    uintptr_t sendChatMessageFn          = 0;
+    uintptr_t chatTickFn                 = 0;
+    uintptr_t chatCancelVtbl             = 0;
+    uintptr_t chatCancelInvoke           = 0;
+    uintptr_t chatAutoCompleteVtbl       = 0;
+    uintptr_t chatAutoCompleteInvoke     = 0;
+    uintptr_t chatAutoCompleteBackVtbl   = 0;
     uintptr_t chatAutoCompleteBackInvoke = 0;
-    uintptr_t chatOnOpenFn             = 0;
-    uintptr_t chatDtorFn               = 0;
+    uintptr_t chatOnOpenFn               = 0;
+    uintptr_t chatDtorFn                 = 0;
 
     // GuiData::_addMessage(GuiMessage, ProfanityFilterContext)
     uintptr_t guiAddMessageFn          = 0;
@@ -349,6 +350,7 @@ bool resolveChatController(PeImage const& pe, ResolvedTargets& out) noexcept {
         }
     }
     if (tickFn) {
+        out.chatTickFn = tickFn;
         uint8_t tickBytes[8];
         std::memcpy(tickBytes, &tickFn, 8);
         uintptr_t const tickSlot = findBytes(pe.rdata, tickBytes, 8);
@@ -432,6 +434,7 @@ double nowSec() noexcept {
 
 // Original function pointers
 using SendChatMessageFn = void (*)(void* self);
+using ChatTickFn        = uint32_t (*)(void* self);
 using ChatOnOpenFn      = void (*)(void* self);
 using ChatDtorFn        = void* (*)(void* self, unsigned int flags);
 using GuiAddMessageFn   = void (*)(void* guiData, void* guiMessage, int profanityFilterContext);
@@ -444,6 +447,7 @@ using DrawTextStrFn     = void (*)(void* ctx, void* font, RectangleArea const& r
                                    TextMeasureData const& textData, CaretMeasureData const& caretData);
 
 SendChatMessageFn gOrigSendChatMessage = nullptr;
+ChatTickFn        gOrigChatTick        = nullptr;
 ChatOnOpenFn      gOrigChatOnOpen      = nullptr;
 ChatDtorFn        gOrigChatDtor        = nullptr;
 GuiAddMessageFn   gOrigGuiAddMessage   = nullptr;
@@ -490,14 +494,58 @@ void detourSendChatMessage(void* self) {
     auto          cancelFn = reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatCancelInvoke);
     cancelFn(&closure, nullptr);
 
-    // Switch back to HUD rendering immediately without waiting for ~ChatScreenController
-    // so the sent message appears with zero delay on the very next frame.
+    // Switch back to HUD rendering immediately without resetting gLastClosedScene,
+    // so the pinned hud_screen renders the new message on the very next frame.
     gChatOpen.store(false, std::memory_order_release);
     gLastOpenScene.store(nullptr, std::memory_order_release);
-    gLastClosedDrawSec.store(0.0, std::memory_order_release);
     if (gActiveChatCtrl.load(std::memory_order_acquire) == self) {
         gActiveChatCtrl.store(nullptr, std::memory_order_release);
     }
+}
+
+bool isChatInputSlashCommand() noexcept {
+    void* ctrl = gActiveChatCtrl.load(std::memory_order_acquire);
+    if (!ctrl || !isReadable(ctrl, 0xD80)) return false;
+    auto const* curMsg = reinterpret_cast<MsvcString const*>(reinterpret_cast<uint8_t const*>(ctrl) + 0xD60);
+    std::string cur;
+    return curMsg->readSafe(cur) && !cur.empty() && cur.front() == '/';
+}
+
+uint32_t detourChatTick(void* self) {
+    InFlightGuard guard;
+    if (gActive.load(std::memory_order_acquire) && self) {
+        gActiveChatCtrl.store(self, std::memory_order_release);
+    }
+    uint32_t dirty = gOrigChatTick ? gOrigChatTick(self) : 0u;
+    if (!gActive.load(std::memory_order_acquire) || !gChatOpen.load(std::memory_order_acquire) || !self) {
+        return dirty;
+    }
+
+    bool const tabDown = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+    bool const rising  = tabDown && !gPrevTabDown;
+    gPrevTabDown       = tabDown;
+    if (!rising) return dirty;
+
+    double const now = nowSec();
+    if ((now - gLastUiAutocompleteSec.load(std::memory_order_acquire)) < 0.08) return dirty;
+
+    bool const shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    if (shiftDown && gTargets.chatAutoCompleteBackVtbl && gTargets.chatAutoCompleteBackInvoke) {
+        ButtonClosure c{gTargets.chatAutoCompleteBackVtbl, self};
+        auto          fn = gOrigAutoCompleteBack
+                             ? gOrigAutoCompleteBack
+                             : reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatAutoCompleteBackInvoke);
+        fn(&c, nullptr);
+        dirty |= 5u;
+    } else if (gTargets.chatAutoCompleteVtbl && gTargets.chatAutoCompleteInvoke) {
+        ButtonClosure c{gTargets.chatAutoCompleteVtbl, self};
+        auto          fn = gOrigAutoComplete
+                             ? gOrigAutoComplete
+                             : reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatAutoCompleteInvoke);
+        fn(&c, nullptr);
+        dirty |= 5u;
+    }
+    return dirty;
 }
 
 void detourChatOnOpen(void* self) {
@@ -601,7 +649,9 @@ void renderChatOverlay(void* renderCtx) noexcept {
 
         bool const   chatOpen = gChatOpen.load(std::memory_order_acquire);
         double const now      = nowSec();
-        if (chatOpen && tSuppressChatThisFrame) return;
+        // Hide chat history completely while typing a slash command or viewing command suggestions
+        // (matching vanilla Java Edition and LeviLamina JavaChat).
+        if (chatOpen && (tSuppressChatThisFrame || isChatInputSlashCommand())) return;
         if (!chatOpen && !gHistory.hasVisibleClosedMessages(now, gConfig)) return;
 
         // Draw strictly once per frame by pinning to a single target UIScene pointer per mode.
@@ -714,35 +764,6 @@ void drawSuggestionBackdrop(void* renderCtx, RectangleArea const& rect) noexcept
     fill(renderCtx, bg, kBlack, javachat::kPopupBgAlpha);
 }
 
-void pollTabAutocompleteFallback() noexcept {
-    bool const tabDown = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
-    bool const rising  = tabDown && !gPrevTabDown;
-    gPrevTabDown       = tabDown;
-    if (!rising) return;
-
-    void* ctrl = gActiveChatCtrl.load(std::memory_order_acquire);
-    if (!ctrl || !gChatOpen.load(std::memory_order_acquire)) return;
-
-    // Skip fallback if Bedrock's own UI button mapping already fired autocomplete.
-    double const now = nowSec();
-    if ((now - gLastUiAutocompleteSec.load(std::memory_order_acquire)) < 0.08) return;
-
-    bool const shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-    if (shiftDown && gTargets.chatAutoCompleteBackVtbl && gTargets.chatAutoCompleteBackInvoke) {
-        ButtonClosure c{gTargets.chatAutoCompleteBackVtbl, ctrl};
-        auto          fn = gOrigAutoCompleteBack
-                             ? gOrigAutoCompleteBack
-                             : reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatAutoCompleteBackInvoke);
-        fn(&c, nullptr);
-    } else if (gTargets.chatAutoCompleteVtbl && gTargets.chatAutoCompleteInvoke) {
-        ButtonClosure c{gTargets.chatAutoCompleteVtbl, ctrl};
-        auto          fn = gOrigAutoComplete
-                             ? gOrigAutoComplete
-                             : reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatAutoCompleteInvoke);
-        fn(&c, nullptr);
-    }
-}
-
 void detourDrawTextSv(
     void*                   ctx,
     void*                   font,
@@ -851,9 +872,6 @@ void detourDrawTextStr(
 void detourRenderCleanup(void* renderCtx) {
     InFlightGuard guard;
     if (gActive.load(std::memory_order_acquire) && renderCtx) {
-        if (gChatOpen.load(std::memory_order_acquire) && isForegroundChatScene(renderCtx)) {
-            pollTabAutocompleteFallback();
-        }
         renderChatOverlay(renderCtx);
     }
     if (gOrigRenderCleanup) {
@@ -909,8 +927,17 @@ HookInstallReport installNativeHooks(javachat::ChatConfig const& cfg) noexcept {
             reinterpret_cast<void**>(&gOrigSendChatMessage)
         );
     }
+    bool tickOk = false;
+    bool acOk   = false;
+    if (hasChat && t.chatTickFn) {
+        tickOk = createAndEnable(
+            t.chatTickFn,
+            reinterpret_cast<void*>(&detourChatTick),
+            reinterpret_cast<void**>(&gOrigChatTick)
+        );
+    }
     if (hasChat && t.chatAutoCompleteInvoke) {
-        createAndEnable(
+        acOk = createAndEnable(
             t.chatAutoCompleteInvoke,
             reinterpret_cast<void*>(&detourAutoComplete),
             reinterpret_cast<void**>(&gOrigAutoComplete)
@@ -969,6 +996,8 @@ HookInstallReport installNativeHooks(javachat::ChatConfig const& cfg) noexcept {
 
     std::ostringstream ss;
     ss << "hooks(autoClose=" << (report.autoCloseReady ? "ok" : "off")
+       << ",tick=" << (tickOk ? "ok" : "off")
+       << ",ac=" << (acOk ? "ok" : "off")
        << ",chatState=" << (report.chatStateReady ? "ok" : "off")
        << ",addMsg=" << (report.addMessageReady ? "ok" : "off")
        << ",render=" << (report.renderReady ? "ok" : "off") << ")";
