@@ -2,6 +2,16 @@
 
 All notable changes to **JavaChat** will be documented in this file.
 
+## [1.2.4] - 2026-12-16
+
+### Added
+
+- Left-click a recognized `/locate` result to copy coordinates. Biomes copy `X Y Z`. Structures copy `X ~ Z` because the height is unknown. Right-click still copies the full message.
+
+### Fixed
+
+- Adjust input height and command suggestions at small GUI scales to reduce text clipping.
+
 ## [1.2.3] - 2026-12-14
 
 ### Fixed
