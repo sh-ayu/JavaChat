@@ -403,6 +403,10 @@ javachat::ChatConfig     gConfig{};
 std::atomic<bool>        gActive{false};
 std::atomic<bool>        gChatOpen{false};
 std::atomic<uint32_t>    gInFlight{0};
+std::atomic<void const*> gLastClosedScene{nullptr};
+std::atomic<void const*> gLastOpenScene{nullptr};
+std::atomic<double>      gLastClosedDrawSec{0.0};
+std::atomic<double>      gLastOpenDrawSec{0.0};
 bool                     gMhInitialized = false;
 
 struct InFlightGuard {
@@ -466,6 +470,7 @@ void detourSendChatMessage(void* self) {
 void detourChatOnOpen(void* self) {
     InFlightGuard guard;
     if (gActive.load(std::memory_order_acquire)) {
+        gLastOpenScene.store(nullptr, std::memory_order_release);
         gChatOpen.store(true, std::memory_order_release);
     }
     if (gOrigChatOnOpen) {
@@ -477,6 +482,7 @@ void* detourChatDtor(void* self, unsigned int flags) {
     InFlightGuard guard;
     if (gActive.load(std::memory_order_acquire)) {
         gChatOpen.store(false, std::memory_order_release);
+        gLastOpenScene.store(nullptr, std::memory_order_release);
     }
     return gOrigChatDtor ? gOrigChatDtor(self, flags) : self;
 }
@@ -515,28 +521,32 @@ void detourGuiAddMessage(void* guiData, void* guiMessage, int profanityFilterCon
     }
 }
 
-std::atomic<void const*>   gLastClosedScene{nullptr};
-
-void* resolveDebugFont(void* renderCtx) noexcept {
+void* resolveChatFont(void* renderCtx) noexcept {
     if (!isReadable(renderCtx, 0x120)) return nullptr;
     auto const* base = reinterpret_cast<uint8_t const*>(renderCtx);
     void const* repo = *reinterpret_cast<void const* const*>(base + 0xF8);
-    size_t const fontId = *reinterpret_cast<size_t const*>(base + 0x110);
-    if (repo && isReadable(repo, 0x50)) {
+    if (repo && isReadable(repo, 0xA0)) {
         auto const* rbase = reinterpret_cast<uint8_t const*>(repo);
         auto const  begin = *reinterpret_cast<uintptr_t const*>(rbase + 0x40);
         auto const  end   = *reinterpret_cast<uintptr_t const*>(rbase + 0x48);
         if (begin && end > begin) {
             size_t const count = (end - begin) / 16; // vector<shared_ptr<Font>>
-            if (fontId < count) {
-                auto const* sp = reinterpret_cast<void* const*>(begin + fontId * 16);
+            // Prefer FontRepository::mDefaultFontId (+0x98, true Mojangles pixel font),
+            // matching ChatFontManager's "default" selection.
+            size_t const defaultId = *reinterpret_cast<size_t const*>(rbase + 0x98);
+            if (defaultId < count) {
+                auto const* sp = reinterpret_cast<void* const*>(begin + defaultId * 16);
+                if (isReadable(sp, 8) && *sp) return *sp;
+            }
+            size_t const debugId = *reinterpret_cast<size_t const*>(base + 0x110);
+            if (debugId < count) {
+                auto const* sp = reinterpret_cast<void* const*>(begin + debugId * 16);
                 if (isReadable(sp, 8) && *sp) return *sp;
             }
         }
     }
     // Fallback to mDefaultFont (+0x100)
-    void* defFont = *reinterpret_cast<void* const*>(base + 0x100);
-    return defFont;
+    return *reinterpret_cast<void* const*>(base + 0x100);
 }
 
 void renderChatOverlay(void* renderCtx) noexcept {
@@ -556,16 +566,35 @@ void renderChatOverlay(void* renderCtx) noexcept {
         double const now      = nowSec();
         if (!chatOpen && !gHistory.hasVisibleClosedMessages(now, gConfig)) return;
 
+        // Draw strictly once per frame by pinning to a single target UIScene pointer per mode.
+        // Without this, cleanup() runs for every active overlay scene (toast/debug/hud/chat)
+        // in the same frame and overdraws translucent backgrounds until they turn solid black.
         void const* curScene = nullptr;
         if (isReadable(renderCtx, 0x128)) {
             curScene = *reinterpret_cast<void const* const*>(reinterpret_cast<uint8_t const*>(renderCtx) + 0x120);
         }
+        if (!curScene) return;
+
         if (!chatOpen) {
-            if (curScene) gLastClosedScene.store(curScene, std::memory_order_release);
+            void const* pinned = gLastClosedScene.load(std::memory_order_acquire);
+            double const lastT = gLastClosedDrawSec.load(std::memory_order_acquire);
+            if (!pinned || (now - lastT) > 0.15) {
+                gLastClosedScene.store(curScene, std::memory_order_release);
+                pinned = curScene;
+            }
+            if (curScene != pinned) return;
+            gLastClosedDrawSec.store(now, std::memory_order_release);
         } else {
-            // Avoid double-drawing on the background hud_screen while chat_screen is open.
             void const* hudScene = gLastClosedScene.load(std::memory_order_acquire);
             if (hudScene && curScene == hudScene) return;
+            void const* pinnedOpen = gLastOpenScene.load(std::memory_order_acquire);
+            double const lastOpenT = gLastOpenDrawSec.load(std::memory_order_acquire);
+            if (!pinnedOpen || (now - lastOpenT) > 0.15) {
+                gLastOpenScene.store(curScene, std::memory_order_release);
+                pinnedOpen = curScene;
+            }
+            if (curScene != pinnedOpen) return;
+            gLastOpenDrawSec.store(now, std::memory_order_release);
         }
 
         using GetFullClipFn = RectangleArea* (*)(void const* ctx, RectangleArea* out);
@@ -587,7 +616,7 @@ void renderChatOverlay(void* renderCtx) noexcept {
             return;
         }
 
-        void* font = resolveDebugFont(renderCtx);
+        void* font = resolveChatFont(renderCtx);
         if (!font) return;
 
         auto const view = gHistory.buildView(

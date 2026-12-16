@@ -123,11 +123,18 @@ int main() {
     host("1,26,60,5")
     check("Missing isolated")
     shared.mkdir(parents=True)
+    user_mcpe = game / "Minecraft Bedrock/Users/12345/games/com.mojang/minecraftpe"
+    user_mcpe.mkdir(parents=True)
+    grp = user_mcpe / "global_resource_packs.json"
+    grp.write_text('[{"pack_id":"11111111-1111-1111-1111-111111111111","version":[1,0,0]}]')
     (game / "PreLoader.dll").touch()
     check("External")
     (game / "PreLoader.dll").unlink()
     assert not pack.exists()
     check("Ready")
+    grp_data = json.loads(grp.read_text())
+    assert grp_data[0]["pack_id"] == "caa83a1f-a899-4a9f-9ce5-8aac631106ba" and grp_data[0]["version"] == [0, 1, 0]
+    assert grp_data[1]["pack_id"] == "11111111-1111-1111-1111-111111111111"
 
     def read_ui(name):
         return json.loads((pack / f"ui/{name}_screen.json").read_text())
@@ -155,6 +162,8 @@ int main() {
     check("Disabled")
     for name in ("hud", "chat"):
         assert read_ui(name) == {"namespace": name}
+    grp_after = json.loads(grp.read_text())
+    assert len(grp_after) == 1 and grp_after[0]["pack_id"] == "11111111-1111-1111-1111-111111111111"
 
     (pack / "manifest.json").write_text("{}")
     check("Existing unrelated")
