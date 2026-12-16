@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
+#include "Trace.h"
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -198,10 +199,22 @@ DWORD WINAPI run(void* self) noexcept {
         auto mod = modulePath(static_cast<HMODULE>(self)).parent_path();
         if (_wcsicmp(exe.filename().c_str(),L"Minecraft.Windows.exe") ||
             !fs::equivalent(mod.parent_path(),exe.parent_path()/L"mods")) return 0;
+        std::ofstream log;
+        std::error_code ec;
+        if (fs::exists(mod/L"trace.enabled",ec)) {
+            log.open(mod/("trace-"+std::to_string(GetCurrentProcessId())+".log"),std::ios::app);
+            if (log) {
+                log << "us thread event a b c\n";
+                trace::start=trace::Clock::now();
+                trace::enabled=true;
+                trace::record("start",GetCurrentProcessId());
+            }
+        }
         std::string status;
         try { status = prepare(mod,exe); }
         catch (...) { status = "Failed to generate UI. Check config and folder permissions."; }
         std::ofstream(mod/L"standalone.log") << status << '\n';
+        if (trace::enabled) trace::collect(log);
     } catch (...) { OutputDebugStringW(L"JavaChat Standalone: initialization failed"); }
     return 0;
 }

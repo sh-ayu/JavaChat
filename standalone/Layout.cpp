@@ -97,11 +97,15 @@ std::string chat(ChatConfig const& c) {
       {
         "from_button_id": "button.menu_autocomplete",
         "to_button_id": "button.chat_autocomplete",
+        "handle_select": true,
+        "handle_deselect": false,
         "mapping_type": "global"
       },
       {
         "from_button_id": "button.menu_autocomplete_back",
         "to_button_id": "button.chat_autocomplete_back",
+        "handle_select": true,
+        "handle_deselect": false,
         "mapping_type": "global"
       }
     ],
@@ -121,20 +125,6 @@ std::string chat(ChatConfig const& c) {
             }
           ]
         }
-      },
-      {
-        "autocomplete_commands_panel@chat.commands_panel": {
-          "layer": 4,
-          "offset": [2, -16]
-        }
-      },
-      {
-        "host_main_panel@host_options.host_panel": {
-          "layer": 5
-        }
-      },
-      {
-        "popup_factory@chat_settings.popup_factory": {}
       }
     ]
   }

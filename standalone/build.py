@@ -112,9 +112,9 @@ int main() {
         assert ("button.menu_cancel", "button.chat_menu_cancel") in kb_maps
         controls = {key: value for item in kb["controls"] for key, value in item.items()}
         assert not any("chat_header" in key or "chat_top_panel" in key for key in controls)
+        assert "autocomplete_commands_panel@chat.commands_panel" not in controls
         bar = controls["chat_bottom_panel"]
         assert bar["size"] == ["100% - 4px", 12] and bar["offset"] == [2, -2]
-        assert controls["autocomplete_commands_panel@chat.commands_panel"]["offset"][1] <= -14
 
     host("1,26,70,1")
     check("Unsupported")

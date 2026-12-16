@@ -1,3 +1,4 @@
+#include "../standalone/ChatTransitions.h"
 #include "core/ChatConfig.h"
 #include "core/ChatFormatter.h"
 #include "core/ChatHistory.h"
@@ -1472,6 +1473,39 @@ int main() {
     testSearchFilterAndHighlight();
     testChatHeadsIndentAndResolver();
     testReviewRegressionFixes();
+    CHECK(standalone::argumentCandidate("/gamemode ", "creative")=="creative");
+    CHECK(standalone::argumentCandidate("/gamemode s", "survival")=="survival");
+    CHECK(standalone::argumentCandidate("/gamemode s", "spectator")=="spectator");
+    CHECK(standalone::argumentCandidate("/gamemode s", "s").empty());
+    CHECK(standalone::argumentCandidate("/gamemode s", "creative").empty());
+    CHECK(standalone::argumentCandidate("/gamemode ", "/gamemode <gameMode: int>").empty());
+    CHECK(standalone::argumentCandidate("/gamemode ", "Other screen text").empty());
+    CHECK(standalone::completionSuffix("/gamemode s","survival")=="urvival");
+    CHECK(standalone::completionSuffix("/gamemode ","creative")=="creative");
+    CHECK(standalone::completionSuffix("/gam","gamemode")=="emode");
+    CHECK(standalone::completionSuffix("/gamemode s","survival\n").empty());
+    {
+        javachat::CommandSuggestionState state;
+        state.syncFromBedrock("/gamemode s", {"survival","spectator"});
+        auto layout=state.buildLayout(320,180,2,1,{});
+        CHECK(layout.visible && layout.rows.size()==2);
+        CHECK(standalone::completionSuffix("/gamemode s",state.selectedToken())=="urvival");
+    }
+    CHECK(standalone::hideVanillaHint("/gamemode", "/gamemode <gameMode: int> [player: target]"));
+    CHECK(standalone::hideVanillaHint("/gamemode ", "adventure"));
+    CHECK(standalone::hideVanillaHint("/gamemode ", "a"));
+    CHECK(standalone::hideVanillaHint("/gamerule", "/gamerule <rule: BoolGameRule>"));
+    CHECK(!standalone::hideVanillaHint("/gam", "gamemode - description"));
+    CHECK(!standalone::hideVanillaHint("/gamemode ", "Other screen text"));
+    CHECK(!standalone::hideVanillaHint("test", "adventure"));
+    CHECK(standalone::exactCommandRow("/gamerule", "gamerule - description"));
+    CHECK(!standalone::exactCommandRow("/gam", "gamerule - description"));
+    CHECK(!standalone::exactCommandRow("/", "gamerule - description"));
+    CHECK(!standalone::exactCommandRow("/gamerule ", "gamerule - description"));
+    CHECK(standalone::isDisconnectNotice(6, "接続が終了しました"));
+    CHECK(!standalone::isDisconnectNotice(1, "接続が終了しました"));
+    CHECK(!standalone::isDisconnectNotice(6, "showCoordinates = false"));
+    CHECK(!standalone::isDisconnectNotice(6, "Disconnected player"));
 
     std::cout << "==== " << gPassed << " passed, " << gFailed << " failed ====\n";
     return gFailed == 0 ? 0 : 1;
