@@ -172,26 +172,27 @@ struct CaretMeasureData {
 // Resolved native targets
 struct ResolvedTargets {
     // ChatScreenController
-    uintptr_t sendChatMessageFn    = 0;
-    uintptr_t chatCancelVtbl       = 0;
-    uintptr_t chatCancelInvoke     = 0;
-    uintptr_t chatOnOpenFn         = 0;
-    uintptr_t chatDtorFn           = 0;
-    uint32_t  offIsDevConsole      = 0;
-    uint32_t  offScreenModel       = 0;
-    uint32_t  offLeaveScreenVslot  = 0;
+    uintptr_t sendChatMessageFn        = 0;
+    uintptr_t chatCancelVtbl           = 0;
+    uintptr_t chatCancelInvoke         = 0;
+    uintptr_t chatAutoCompleteVtbl     = 0;
+    uintptr_t chatAutoCompleteInvoke   = 0;
+    uintptr_t chatAutoCompleteBackVtbl = 0;
+    uintptr_t chatAutoCompleteBackInvoke = 0;
+    uintptr_t chatOnOpenFn             = 0;
+    uintptr_t chatDtorFn               = 0;
 
     // GuiData::_addMessage(GuiMessage, ProfanityFilterContext)
-    uintptr_t guiAddMessageFn      = 0;
+    uintptr_t guiAddMessageFn          = 0;
 
     // MinecraftUIRenderContext
-    uintptr_t renderCtxVtbl        = 0;
-    uintptr_t renderCleanupFn      = 0;
-    uintptr_t renderDrawTextSvFn   = 0;
-    uintptr_t renderDrawTextStrFn  = 0;
-    uintptr_t renderFlushTextFn    = 0;
-    uintptr_t renderFillRectFn     = 0;
-    uintptr_t renderGetFullClipFn  = 0;
+    uintptr_t renderCtxVtbl            = 0;
+    uintptr_t renderCleanupFn          = 0;
+    uintptr_t renderDrawTextSvFn       = 0;
+    uintptr_t renderDrawTextStrFn      = 0;
+    uintptr_t renderFlushTextFn        = 0;
+    uintptr_t renderFillRectFn         = 0;
+    uintptr_t renderGetFullClipFn      = 0;
 };
 
 // Locate MinecraftUIRenderContext vtable via getTextAlpha / setTextAlpha pair.
@@ -293,9 +294,10 @@ bool resolveChatController(PeImage const& pe, ResolvedTargets& out) noexcept {
     if (!sendChatFn) return false;
     out.sendChatMessageFn = sendChatFn;
 
-    // Verify leaveScreen offsets from button.chat_menu_cancel lambda nearby
+    // Resolve button.chat_menu_cancel lambda nearby
+    uintptr_t const searchFrom = (sendSite >= pe.text.start + 0x200) ? (sendSite - 0x200) : pe.text.start;
     uintptr_t const cancelSite = findBytes(pe.text, cancelImm, sizeof(cancelImm),
-                                           static_cast<size_t>((sendSite - 0x100) - pe.text.start));
+                                           static_cast<size_t>(searchFrom - pe.text.start));
     if (cancelSite && cancelSite < sendSite) {
         uintptr_t const cancelVtbl = findPrevLeaRax(cancelSite);
         if (cancelVtbl) {
@@ -303,42 +305,31 @@ bool resolveChatController(PeImage const& pe, ResolvedTargets& out) noexcept {
             if (inSection(pe.text, cancelInvoke)) {
                 out.chatCancelVtbl   = cancelVtbl;
                 out.chatCancelInvoke = cancelInvoke;
-                // Scan cancelInvoke for:
-                //   cmp byte ptr [rdi + offIsDevConsole], 1  (80 bf XX XX 00 00 01)
-                //   mov rcx, [rdi + offScreenModel]          (48 8b 8f XX XX 00 00)
-                //   mov rax, [rax + 0x50]                    (48 8b 40 50)
-                auto const* cp = reinterpret_cast<uint8_t const*>(cancelInvoke);
-                uint32_t devOff   = 0;
-                uint32_t modelOff = 0;
-                bool     hasSlot  = false;
-                for (size_t i = 0; i < 0x360 && (cancelInvoke + i + 8) < pe.text.start + pe.text.size; ++i) {
-                    if (!devOff && cp[i] == 0x80 && cp[i + 1] == 0xBF && cp[i + 4] == 0x00 && cp[i + 5] == 0x00
-                        && cp[i + 6] == 0x01) {
-                        uint32_t v = 0;
-                        std::memcpy(&v, cp + i + 2, 4);
-                        if (v >= 0xC00 && v <= 0x1200) devOff = v;
-                    }
-                    if (devOff && !modelOff && cp[i] == 0x48 && cp[i + 1] == 0x8B && cp[i + 2] == 0x8F
-                        && cp[i + 5] == 0x00 && cp[i + 6] == 0x00) {
-                        uint32_t v = 0;
-                        std::memcpy(&v, cp + i + 3, 4);
-                        if (v >= 0xC00 && v <= 0x1200) {
-                            modelOff = v;
-                            // Check nearby `mov rax, [rax + 0x50]` (48 8b 40 50)
-                            for (size_t j = i + 7; j < i + 0x40; ++j) {
-                                if (cp[j] == 0x48 && cp[j + 1] == 0x8B && cp[j + 2] == 0x40 && cp[j + 3] == 0x50) {
-                                    hasSlot = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                if (devOff && modelOff && hasSlot) {
-                    out.offIsDevConsole     = devOff;
-                    out.offScreenModel      = modelOff;
-                    out.offLeaveScreenVslot = 0x50;
-                }
+            }
+        }
+    }
+
+    // Resolve button.chat_autocomplete (0x22f42a30) and button.chat_autocomplete_back (0x9b9c597c) nearby
+    uint8_t const acImm[5]     = {0xBA, 0x30, 0x2A, 0xF4, 0x22};
+    uint8_t const acBackImm[5] = {0xBA, 0x7C, 0x59, 0x9C, 0x9B};
+    uintptr_t const acSite = findBytes(pe.text, acImm, sizeof(acImm), static_cast<size_t>(searchFrom - pe.text.start));
+    if (acSite && acSite < sendSite) {
+        if (uintptr_t v = findPrevLeaRax(acSite)) {
+            uintptr_t fn = reinterpret_cast<uintptr_t const*>(v)[2];
+            if (inSection(pe.text, fn)) {
+                out.chatAutoCompleteVtbl   = v;
+                out.chatAutoCompleteInvoke = fn;
+            }
+        }
+    }
+    uintptr_t const acBackSite =
+        findBytes(pe.text, acBackImm, sizeof(acBackImm), static_cast<size_t>(searchFrom - pe.text.start));
+    if (acBackSite && acBackSite < sendSite) {
+        if (uintptr_t v = findPrevLeaRax(acBackSite)) {
+            uintptr_t fn = reinterpret_cast<uintptr_t const*>(v)[2];
+            if (inSection(pe.text, fn)) {
+                out.chatAutoCompleteBackVtbl   = v;
+                out.chatAutoCompleteBackInvoke = fn;
             }
         }
     }
@@ -409,11 +400,14 @@ ResolvedTargets          gTargets{};
 javachat::ChatConfig     gConfig{};
 std::atomic<bool>        gActive{false};
 std::atomic<bool>        gChatOpen{false};
+std::atomic<void*>       gActiveChatCtrl{nullptr};
 std::atomic<uint32_t>    gInFlight{0};
 std::atomic<void const*> gLastClosedScene{nullptr};
 std::atomic<void const*> gLastOpenScene{nullptr};
 std::atomic<double>      gLastClosedDrawSec{0.0};
 std::atomic<double>      gLastOpenDrawSec{0.0};
+std::atomic<double>      gLastUiAutocompleteSec{0.0};
+bool                     gPrevTabDown   = false;
 bool                     gMhInitialized = false;
 
 struct InFlightGuard {
@@ -460,27 +454,39 @@ DrawTextStrFn     gOrigDrawTextStr     = nullptr;
 thread_local bool                    tInOurDraw = false;
 thread_local std::deque<std::string> tSyntaxPool;
 
+struct ButtonClosure {
+    uintptr_t vtbl;
+    void*     controller;
+};
+using ButtonClosureInvokeFn = uint32_t (*)(ButtonClosure* closure, void* propertyBag);
+
+ButtonClosureInvokeFn gOrigAutoComplete     = nullptr;
+ButtonClosureInvokeFn gOrigAutoCompleteBack = nullptr;
+
+uint32_t detourAutoComplete(ButtonClosure* closure, void* bag) {
+    InFlightGuard guard;
+    gLastUiAutocompleteSec.store(nowSec(), std::memory_order_release);
+    return gOrigAutoComplete ? gOrigAutoComplete(closure, bag) : 0u;
+}
+
+uint32_t detourAutoCompleteBack(ButtonClosure* closure, void* bag) {
+    InFlightGuard guard;
+    gLastUiAutocompleteSec.store(nowSec(), std::memory_order_release);
+    return gOrigAutoCompleteBack ? gOrigAutoCompleteBack(closure, bag) : 0u;
+}
+
 void detourSendChatMessage(void* self) {
     InFlightGuard guard;
     if (gOrigSendChatMessage) {
         gOrigSendChatMessage(self);
     }
     if (!gActive.load(std::memory_order_acquire) || !gConfig.autoCloseOnSend || !self) return;
-    if (!gTargets.offIsDevConsole || !gTargets.chatCancelVtbl || !gTargets.chatCancelInvoke) return;
-
-    auto const* base = reinterpret_cast<uint8_t const*>(self);
-    if (!isReadable(base + gTargets.offIsDevConsole, 1)) return;
-    if (base[gTargets.offIsDevConsole] != 0) return; // keep dev console open
+    if (!gTargets.chatCancelVtbl || !gTargets.chatCancelInvoke) return;
 
     // Invoke ChatScreenController's own button.chat_menu_cancel handler (same path as Esc):
     // calls screenModel->leaveScreen, hides keyboard, and fires ScreenController's leave callback.
-    struct CancelClosure {
-        uintptr_t vtbl;
-        void*     controller;
-    };
-    using CancelInvokeFn = uint32_t (*)(CancelClosure* closure, void* propertyBag);
-    CancelClosure closure{gTargets.chatCancelVtbl, self};
-    auto          cancelFn = reinterpret_cast<CancelInvokeFn>(gTargets.chatCancelInvoke);
+    ButtonClosure closure{gTargets.chatCancelVtbl, self};
+    auto          cancelFn = reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatCancelInvoke);
     cancelFn(&closure, nullptr);
 }
 
@@ -488,6 +494,7 @@ void detourChatOnOpen(void* self) {
     InFlightGuard guard;
     if (gActive.load(std::memory_order_acquire)) {
         gLastOpenScene.store(nullptr, std::memory_order_release);
+        gActiveChatCtrl.store(self, std::memory_order_release);
         gChatOpen.store(true, std::memory_order_release);
     }
     if (gOrigChatOnOpen) {
@@ -499,6 +506,9 @@ void* detourChatDtor(void* self, unsigned int flags) {
     InFlightGuard guard;
     if (gActive.load(std::memory_order_acquire)) {
         gChatOpen.store(false, std::memory_order_release);
+        if (gActiveChatCtrl.load(std::memory_order_acquire) == self) {
+            gActiveChatCtrl.store(nullptr, std::memory_order_release);
+        }
         gLastOpenScene.store(nullptr, std::memory_order_release);
     }
     return gOrigChatDtor ? gOrigChatDtor(self, flags) : self;
@@ -677,6 +687,51 @@ bool isChatInputRect(void* renderCtx, RectangleArea const& rect) noexcept {
     return rect.y0 >= (clip.y1 - 24.0f) && rect.y0 <= clip.y1;
 }
 
+bool isForegroundChatScene(void* renderCtx) noexcept {
+    if (!isReadable(renderCtx, 0x128)) return false;
+    void const* curScene = *reinterpret_cast<void const* const*>(reinterpret_cast<uint8_t const*>(renderCtx) + 0x120);
+    void const* hudScene = gLastClosedScene.load(std::memory_order_acquire);
+    return curScene && (!hudScene || curScene != hudScene);
+}
+
+void drawSuggestionBackdrop(void* renderCtx, RectangleArea const& rect) noexcept {
+    if (!gTargets.renderFillRectFn) return;
+    using FillRectFn = void (*)(void* ctx, RectangleArea const& rect, Color const& color, float alpha);
+    auto fill = reinterpret_cast<FillRectFn>(gTargets.renderFillRectFn);
+    Color const   kBlack{0.0f, 0.0f, 0.0f, 1.0f};
+    RectangleArea bg{rect.x0 - 2.0f, rect.x1 + 2.0f, rect.y0 - 1.0f, rect.y1 + 1.0f};
+    fill(renderCtx, bg, kBlack, javachat::kPopupBgAlpha);
+}
+
+void pollTabAutocompleteFallback() noexcept {
+    bool const tabDown = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+    bool const rising  = tabDown && !gPrevTabDown;
+    gPrevTabDown       = tabDown;
+    if (!rising) return;
+
+    void* ctrl = gActiveChatCtrl.load(std::memory_order_acquire);
+    if (!ctrl || !gChatOpen.load(std::memory_order_acquire)) return;
+
+    // Skip fallback if Bedrock's own UI button mapping already fired autocomplete.
+    double const now = nowSec();
+    if ((now - gLastUiAutocompleteSec.load(std::memory_order_acquire)) < 0.08) return;
+
+    bool const shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    if (shiftDown && gTargets.chatAutoCompleteBackVtbl && gTargets.chatAutoCompleteBackInvoke) {
+        ButtonClosure c{gTargets.chatAutoCompleteBackVtbl, ctrl};
+        auto          fn = gOrigAutoCompleteBack
+                             ? gOrigAutoCompleteBack
+                             : reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatAutoCompleteBackInvoke);
+        fn(&c, nullptr);
+    } else if (gTargets.chatAutoCompleteVtbl && gTargets.chatAutoCompleteInvoke) {
+        ButtonClosure c{gTargets.chatAutoCompleteVtbl, ctrl};
+        auto          fn = gOrigAutoComplete
+                             ? gOrigAutoComplete
+                             : reinterpret_cast<ButtonClosureInvokeFn>(gTargets.chatAutoCompleteInvoke);
+        fn(&c, nullptr);
+    }
+}
+
 void detourDrawTextSv(
     void*                   ctx,
     void*                   font,
@@ -690,25 +745,36 @@ void detourDrawTextSv(
 ) {
     InFlightGuard guard;
     if (!gOrigDrawTextSv) return;
-    if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire) && !tInOurDraw && ctx
-        && isChatInputRect(ctx, rect)) {
-        if (void* pixelFont = resolveChatFont(ctx)) {
-            font = pixelFont;
-        }
-        if (!text.empty() && text.front() == '/') {
-            try {
-                std::string colored = javachat::formatJavaCommandSyntax(text, {}, true, true);
-                if (!colored.empty()) {
-                    if (tSyntaxPool.size() > 64) tSyntaxPool.clear();
-                    tSyntaxPool.push_back(std::move(colored));
-                    TextMeasureData td = textData;
-                    td.showColorSymbol = false;
-                    gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment, td,
-                                    caretData);
-                    return;
-                }
-            } catch (...) {
+    if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire) && !tInOurDraw && ctx) {
+        if (isChatInputRect(ctx, rect)) {
+            if (void* pixelFont = resolveChatFont(ctx)) {
+                font = pixelFont;
             }
+            if (!text.empty() && text.front() == '/') {
+                try {
+                    std::string colored = javachat::formatJavaCommandSyntax(text, {}, true, true);
+                    if (!colored.empty()) {
+                        if (tSyntaxPool.size() > 64) tSyntaxPool.clear();
+                        tSyntaxPool.push_back(std::move(colored));
+                        TextMeasureData td = textData;
+                        td.showColorSymbol = false;
+                        gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment,
+                                        td, caretData);
+                        return;
+                    }
+                } catch (...) {
+                }
+            }
+        } else if (isForegroundChatScene(ctx) && !text.empty()) {
+            // Command autocomplete rows: draw dark backdrop (alpha 0.82) and pixel font with shadow.
+            drawSuggestionBackdrop(ctx, rect);
+            if (void* pixelFont = resolveChatFont(ctx)) {
+                font = pixelFont;
+            }
+            TextMeasureData td = textData;
+            td.renderShadow    = true;
+            gOrigDrawTextSv(ctx, font, rect, text, color, alpha, alignment, td, caretData);
+            return;
         }
     }
     gOrigDrawTextSv(ctx, font, rect, text, color, alpha, alignment, textData, caretData);
@@ -728,24 +794,38 @@ void detourDrawTextStr(
     InFlightGuard guard;
     if (!gOrigDrawTextStr) return;
     if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire) && !tInOurDraw && ctx
-        && text && isChatInputRect(ctx, rect)) {
-        if (void* pixelFont = resolveChatFont(ctx)) {
-            font = pixelFont;
-        }
-        std::string plain;
-        if (text->readSafe(plain) && !plain.empty() && plain.front() == '/' && gOrigDrawTextSv) {
-            try {
-                std::string colored = javachat::formatJavaCommandSyntax(plain, {}, true, true);
-                if (!colored.empty()) {
-                    if (tSyntaxPool.size() > 64) tSyntaxPool.clear();
-                    tSyntaxPool.push_back(std::move(colored));
-                    TextMeasureData td = textData;
-                    td.showColorSymbol = false;
-                    gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment, td,
-                                    caretData);
-                    return;
+        && text) {
+        if (isChatInputRect(ctx, rect)) {
+            if (void* pixelFont = resolveChatFont(ctx)) {
+                font = pixelFont;
+            }
+            std::string plain;
+            if (text->readSafe(plain) && !plain.empty() && plain.front() == '/' && gOrigDrawTextSv) {
+                try {
+                    std::string colored = javachat::formatJavaCommandSyntax(plain, {}, true, true);
+                    if (!colored.empty()) {
+                        if (tSyntaxPool.size() > 64) tSyntaxPool.clear();
+                        tSyntaxPool.push_back(std::move(colored));
+                        TextMeasureData td = textData;
+                        td.showColorSymbol = false;
+                        gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment,
+                                        td, caretData);
+                        return;
+                    }
+                } catch (...) {
                 }
-            } catch (...) {
+            }
+        } else if (isForegroundChatScene(ctx)) {
+            std::string plain;
+            if (text->readSafe(plain) && !plain.empty()) {
+                drawSuggestionBackdrop(ctx, rect);
+                if (void* pixelFont = resolveChatFont(ctx)) {
+                    font = pixelFont;
+                }
+                TextMeasureData td = textData;
+                td.renderShadow    = true;
+                gOrigDrawTextStr(ctx, font, rect, text, color, alpha, alignment, td, caretData);
+                return;
             }
         }
     }
@@ -755,6 +835,9 @@ void detourDrawTextStr(
 void detourRenderCleanup(void* renderCtx) {
     InFlightGuard guard;
     if (gActive.load(std::memory_order_acquire) && renderCtx) {
+        if (gChatOpen.load(std::memory_order_acquire) && isForegroundChatScene(renderCtx)) {
+            pollTabAutocompleteFallback();
+        }
         renderChatOverlay(renderCtx);
     }
     if (gOrigRenderCleanup) {
@@ -802,11 +885,25 @@ HookInstallReport installNativeHooks(javachat::ChatConfig const& cfg) noexcept {
 
     gTargets = t;
 
-    if (hasChat && t.sendChatMessageFn && t.offIsDevConsole && t.chatCancelVtbl && t.chatCancelInvoke) {
+    if (hasChat && t.sendChatMessageFn && t.chatCancelVtbl && t.chatCancelInvoke) {
         report.autoCloseReady = createAndEnable(
             t.sendChatMessageFn,
             reinterpret_cast<void*>(&detourSendChatMessage),
             reinterpret_cast<void**>(&gOrigSendChatMessage)
+        );
+    }
+    if (hasChat && t.chatAutoCompleteInvoke) {
+        createAndEnable(
+            t.chatAutoCompleteInvoke,
+            reinterpret_cast<void*>(&detourAutoComplete),
+            reinterpret_cast<void**>(&gOrigAutoComplete)
+        );
+    }
+    if (hasChat && t.chatAutoCompleteBackInvoke) {
+        createAndEnable(
+            t.chatAutoCompleteBackInvoke,
+            reinterpret_cast<void*>(&detourAutoCompleteBack),
+            reinterpret_cast<void**>(&gOrigAutoCompleteBack)
         );
     }
     if (hasChat && t.chatOnOpenFn && t.chatDtorFn) {

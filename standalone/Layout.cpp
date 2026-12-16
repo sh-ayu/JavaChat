@@ -93,6 +93,16 @@ std::string chat(ChatConfig const& c) {
         "from_button_id": "button.menu_cancel",
         "to_button_id": "button.chat_menu_cancel",
         "mapping_type": "global"
+      },
+      {
+        "from_button_id": "button.menu_autocomplete",
+        "to_button_id": "button.chat_autocomplete",
+        "mapping_type": "global"
+      },
+      {
+        "from_button_id": "button.menu_autocomplete_back",
+        "to_button_id": "button.chat_autocomplete_back",
+        "mapping_type": "global"
       }
     ],
     "controls": [

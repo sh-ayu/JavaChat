@@ -51,6 +51,7 @@ build(
     root / "src/core/CommandSuggestions.cpp",
     *mh_objs,
     "version.lib",
+    "user32.lib",
 )
 
 imports = subprocess.check_output(["llvm-readobj", "--coff-imports", dll], text=True)
