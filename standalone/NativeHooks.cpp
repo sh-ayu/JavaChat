@@ -391,8 +391,6 @@ std::atomic<void*>       gActiveChatCtrl{nullptr};
 std::atomic<uint32_t>    gInFlight{0};
 std::atomic<void const*> gLastClosedScene{nullptr};
 std::atomic<void const*> gLastOpenScene{nullptr};
-std::atomic<double>      gLastClosedDrawSec{0.0};
-std::atomic<double>      gLastOpenDrawSec{0.0};
 bool                     gMhInitialized = false;
 
 struct InFlightGuard {
@@ -468,21 +466,17 @@ using ButtonClosureInvokeFn = uint32_t (*)(ButtonClosure* closure, void* propert
 
 ButtonClosureInvokeFn gOrigAutoComplete     = nullptr;
 
-// Only append a validated command suffix to the current game's focused chat.
- // The game owns its edit buffer. Never mutate an MSVC string across CRTs.
-struct Completion {
-    std::string input, suffix;
-    double expires{};
-};
-thread_local Completion completion;
-bool appendCompletion();
-
 uint32_t detourAutoComplete(ButtonClosure* closure, void* bag) {
     InFlightGuard guard;
-    trace::record("ui.tab");
-    if (gActive && gChatOpen && appendCompletion()) return 5u;
+    // Let Bedrock's own Tab handler mutate mCurrentMessage (it cycles through all candidates),
+    // then request the UI text box sync on the next tick.
     auto result = gOrigAutoComplete ? gOrigAutoComplete(closure, bag) : 0u;
-    trace::record("ui.result",result);
+    if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire)
+        && closure && closure->controller && isReadable(closure->controller, 0xDB0)) {
+        auto* base = reinterpret_cast<uint8_t*>(closure->controller);
+        base[0xEAD] = 1; // mChatTextBoxNeedsUpdate
+    }
+    trace::record("ui.tab", result);
     return result;
 }
 
@@ -548,8 +542,6 @@ void detourSendChatMessage(void* self) {
     // so the pinned hud_screen renders the new message on the very next frame.
     trace::open = false;
     gChatOpen.store(false, std::memory_order_release);
-    gLastOpenScene.store(nullptr, std::memory_order_release);
-    completion = {};
     if (gActiveChatCtrl.load(std::memory_order_acquire) == self) {
         gActiveChatCtrl.store(nullptr, std::memory_order_release);
     }
@@ -558,26 +550,6 @@ void detourSendChatMessage(void* self) {
 bool readCommand(std::string& cur) noexcept {
     void* ctrl = gActiveChatCtrl.load(std::memory_order_acquire);
     return readInput(ctrl,cur) && !cur.empty() && cur.front() == '/';
-}
-
-bool appendCompletion() {
-    try {
-        std::string current;
-        if (completion.suffix.empty() || nowSec()>completion.expires ||
-            !readCommand(current) || current!=completion.input) return false;
-        HWND window=GetForegroundWindow();
-        DWORD pid=0;
-        if (!window || !GetWindowThreadProcessId(window,&pid) || pid!=GetCurrentProcessId()) return false;
-        auto suffix=std::move(completion.suffix);
-        completion={};
-        size_t posted=0;
-        for (unsigned char ch:suffix) {
-            if (!PostMessageW(window,WM_CHAR,ch,1)) break;
-            ++posted;
-        }
-        trace::record("tab.append",current.size(),suffix.size(),posted);
-        return posted!=0;
-    } catch (...) { return false; }
 }
 
 bool isChatInputSlashCommand() noexcept {
@@ -612,7 +584,6 @@ uint32_t detourChatTick(void* self) {
 
 void detourChatOnOpen(void* self) {
     InFlightGuard guard;
-    completion={};
     trace::record("open",gChatOpen.load());
     if (gActive.load(std::memory_order_acquire)) {
         gLastOpenScene.store(nullptr, std::memory_order_release);
@@ -634,7 +605,6 @@ void* detourChatDtor(void* self, unsigned int flags) {
         if (gActiveChatCtrl.load(std::memory_order_acquire) == self) {
             gActiveChatCtrl.store(nullptr, std::memory_order_release);
         }
-        gLastOpenScene.store(nullptr, std::memory_order_release);
     }
     return gOrigChatDtor ? gOrigChatDtor(self, flags) : self;
 }
@@ -762,7 +732,6 @@ thread_local Popup popup;
 void renderPopup(void* ctx) noexcept;
 
 void clearPopup() noexcept {
-    completion = {};
     if (popup.hasState) {
         popup.state.reset();
         popup.hasState = false;
@@ -811,11 +780,6 @@ void refreshPopup() noexcept {
         popup.input = std::move(input);
         popup.raw   = std::move(raw);
         popup.state.syncFromBedrock(popup.input, popup.raw, pending);
-        completion = {};
-        if (popup.state.active()) {
-            auto suffix = completionSuffix(popup.input, popup.state.selectedToken());
-            if (!suffix.empty()) completion = {popup.input, std::move(suffix), nowSec() + 0.25};
-        }
     } catch (...) {
         clearPopup();
     }
@@ -922,13 +886,13 @@ void renderChatOverlay(void* renderCtx) noexcept {
             clearPopup();
             if (!gHistory.hasVisibleClosedMessages(now, gConfig)) return;
             void const* pinned = gLastClosedScene.load(std::memory_order_acquire);
-            double const lastT = gLastClosedDrawSec.load(std::memory_order_acquire);
-            if (!pinned || (now - lastT) > 0.15) {
+            if (!pinned) {
+                void const* lastChat = gLastOpenScene.load(std::memory_order_acquire);
+                if (lastChat && curScene == lastChat) return;
                 gLastClosedScene.store(curScene, std::memory_order_release);
                 pinned = curScene;
             }
             if (curScene != pinned) return;
-            gLastClosedDrawSec.store(now, std::memory_order_release);
             drawChatHistory(renderCtx, now, false);
             return;
         }
@@ -936,13 +900,11 @@ void renderChatOverlay(void* renderCtx) noexcept {
         void const* hudScene = gLastClosedScene.load(std::memory_order_acquire);
         if (hudScene && curScene == hudScene) return;
         void const* pinnedOpen = gLastOpenScene.load(std::memory_order_acquire);
-        double const lastOpenT = gLastOpenDrawSec.load(std::memory_order_acquire);
-        if (!pinnedOpen || (now - lastOpenT) > 0.15) {
+        if (!pinnedOpen) {
             gLastOpenScene.store(curScene, std::memory_order_release);
             pinnedOpen = curScene;
         }
         if (curScene != pinnedOpen) return;
-        gLastOpenDrawSec.store(now, std::memory_order_release);
 
         refreshPopup();
 
