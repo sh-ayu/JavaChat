@@ -1,0 +1,729 @@
+#include "NativeHooks.h"
+
+#include "core/ChatFormatter.h"
+#include "core/ChatHistory.h"
+
+#include "MinHook.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace standalone {
+namespace {
+
+struct PeSection {
+    uintptr_t start = 0;
+    size_t    size  = 0;
+};
+
+struct PeImage {
+    uintptr_t base = 0;
+    PeSection text{};
+    PeSection rdata{};
+    PeSection pdata{};
+};
+
+bool parseHostPe(PeImage& out) noexcept {
+    HMODULE mod = GetModuleHandleW(nullptr);
+    if (!mod) return false;
+    auto const base = reinterpret_cast<uintptr_t>(mod);
+    auto const* dos = reinterpret_cast<IMAGE_DOS_HEADER const*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    auto const* nt = reinterpret_cast<IMAGE_NT_HEADERS64 const*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+
+    out.base = base;
+    auto const* sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+        char name[9]{};
+        std::memcpy(name, sec[i].Name, 8);
+        uintptr_t const va = base + sec[i].VirtualAddress;
+        size_t const    sz = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
+        if (std::strcmp(name, ".text") == 0) out.text = {va, sz};
+        else if (std::strcmp(name, ".rdata") == 0) out.rdata = {va, sz};
+        else if (std::strcmp(name, ".pdata") == 0) out.pdata = {va, sz};
+    }
+    return out.text.start != 0 && out.rdata.start != 0 && out.pdata.start != 0;
+}
+
+bool inSection(PeSection const& s, uintptr_t addr) noexcept {
+    return s.start != 0 && addr >= s.start && addr < s.start + s.size;
+}
+
+uintptr_t findFuncStart(PeImage const& pe, uintptr_t addr) noexcept {
+    if (addr < pe.base) return 0;
+    uint32_t const rva   = static_cast<uint32_t>(addr - pe.base);
+    auto const*    table = reinterpret_cast<RUNTIME_FUNCTION const*>(pe.pdata.start);
+    size_t const   count = pe.pdata.size / sizeof(RUNTIME_FUNCTION);
+    size_t         lo    = 0;
+    size_t         hi    = count;
+    while (lo < hi) {
+        size_t const mid = lo + (hi - lo) / 2;
+        if (rva < table[mid].BeginAddress) {
+            hi = mid;
+        } else if (rva >= table[mid].EndAddress) {
+            lo = mid + 1;
+        } else {
+            return pe.base + table[mid].BeginAddress;
+        }
+    }
+    return 0;
+}
+
+uintptr_t findBytes(PeSection const& s, uint8_t const* needle, size_t len, size_t fromOffset = 0) noexcept {
+    if (!s.start || len == 0 || fromOffset + len > s.size) return 0;
+    auto const* p   = reinterpret_cast<uint8_t const*>(s.start);
+    size_t const end = s.size - len;
+    for (size_t i = fromOffset; i <= end; ++i) {
+        if (p[i] == needle[0] && std::memcmp(p + i, needle, len) == 0) {
+            return s.start + i;
+        }
+    }
+    return 0;
+}
+
+bool isReadable(void const* ptr, size_t len) noexcept {
+    if (!ptr || len == 0) return false;
+    auto const addr = reinterpret_cast<uintptr_t>(ptr);
+    if (addr < 0x10000u) return false;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(ptr, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    if ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
+    constexpr DWORD kReadable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ
+                              | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    if ((mbi.Protect & kReadable) == 0) return false;
+    auto const regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    return (addr + len) <= regionEnd;
+}
+
+// ABI-matched MSVC x64 release std::string (32 bytes, SSO threshold 15).
+struct MsvcString {
+    union {
+        char        buf[16];
+        char const* ptr;
+    };
+    size_t size;
+    size_t cap;
+
+    static MsvcString makeEmpty() noexcept {
+        MsvcString s{};
+        s.buf[0] = '\0';
+        s.size   = 0;
+        s.cap    = 15;
+        return s;
+    }
+
+    bool readSafe(std::string& out) const noexcept {
+        if (size == 0) {
+            out.clear();
+            return true;
+        }
+        if (size > 8192 || cap < 15 || size > cap) return false;
+        char const* data = (cap >= 16) ? ptr : buf;
+        if (!isReadable(data, size)) return false;
+        try {
+            out.assign(data, size);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+};
+
+struct RectangleArea {
+    float x0, x1, y0, y1;
+};
+
+struct Color {
+    float r, g, b, a;
+};
+
+struct TextMeasureData {
+    float    fontScale;
+    float    linePadding;
+    bool     renderShadow;
+    bool     showColorSymbol;
+    bool     hideHyphen;
+    uint32_t alignment;
+};
+
+struct CaretMeasureData {
+    int  position;
+    bool shouldRender;
+};
+
+// Resolved native targets
+struct ResolvedTargets {
+    // ChatScreenController
+    uintptr_t sendChatMessageFn    = 0;
+    uintptr_t chatOnOpenFn         = 0;
+    uintptr_t chatDtorFn           = 0;
+    uint32_t  offIsDevConsole      = 0;
+    uint32_t  offScreenModel       = 0;
+    uint32_t  offLeaveScreenVslot  = 0;
+
+    // GuiData::_addMessage(GuiMessage, ProfanityFilterContext)
+    uintptr_t guiAddMessageFn      = 0;
+
+    // MinecraftUIRenderContext
+    uintptr_t renderCtxVtbl        = 0;
+    uintptr_t renderCleanupFn      = 0;
+    uintptr_t renderDrawTextSvFn   = 0;
+    uintptr_t renderFlushTextFn    = 0;
+    uintptr_t renderFillRectFn     = 0;
+    uintptr_t renderGetFullClipFn  = 0;
+};
+
+// Locate MinecraftUIRenderContext vtable via getTextAlpha / setTextAlpha pair.
+bool resolveRenderContext(PeImage const& pe, ResolvedTargets& out) noexcept {
+    uint8_t const getPat[4] = {0xF3, 0x0F, 0x10, 0x41}; // movss xmm0, [rcx + off]
+    size_t        off       = 0;
+    uintptr_t     foundVtbl = 0;
+    int           matches   = 0;
+
+    while (true) {
+        uintptr_t const hit = findBytes(pe.text, getPat, sizeof(getPat), off);
+        if (!hit) break;
+        off = static_cast<size_t>(hit - pe.text.start) + 1;
+        if (hit + 6 > pe.text.start + pe.text.size) break;
+        auto const* bytes = reinterpret_cast<uint8_t const*>(hit);
+        if (bytes[5] != 0xC3) continue;
+        uint8_t const fieldOff = bytes[4];
+        if (fieldOff < 0x20 || fieldOff > 0x60) continue;
+
+        uint8_t fnBytes[8];
+        std::memcpy(fnBytes, &hit, 8);
+        size_t roff = 0;
+        while (true) {
+            uintptr_t const rhit = findBytes(pe.rdata, fnBytes, 8, roff);
+            if (!rhit) break;
+            roff = static_cast<size_t>(rhit - pe.rdata.start) + 8;
+            if (rhit < pe.rdata.start + 16 || rhit + 16 > pe.rdata.start + pe.rdata.size) continue;
+            uintptr_t const nextFn = *reinterpret_cast<uintptr_t const*>(rhit + 8);
+            if (!inSection(pe.text, nextFn) || nextFn + 6 > pe.text.start + pe.text.size) continue;
+            auto const* nb = reinterpret_cast<uint8_t const*>(nextFn);
+            if (nb[0] == 0xF3 && nb[1] == 0x0F && nb[2] == 0x11 && nb[3] == 0x49 && nb[4] == fieldOff
+                && nb[5] == 0xC3) {
+                foundVtbl = rhit - 16;
+                ++matches;
+            }
+        }
+    }
+
+    if (matches != 1 || !foundVtbl) return false;
+    auto const* vtbl = reinterpret_cast<uintptr_t const*>(foundVtbl);
+    if (!inSection(pe.text, vtbl[5]) || !inSection(pe.text, vtbl[7]) || !inSection(pe.text, vtbl[16])
+        || !inSection(pe.text, vtbl[27]) || !inSection(pe.text, vtbl[30])) {
+        return false;
+    }
+
+    out.renderCtxVtbl       = foundVtbl;
+    out.renderDrawTextSvFn  = vtbl[5];
+    out.renderFlushTextFn   = vtbl[7];
+    out.renderFillRectFn    = vtbl[16];
+    out.renderGetFullClipFn = vtbl[27];
+    out.renderCleanupFn     = vtbl[30];
+    return true;
+}
+
+// Locate ChatScreenController::_sendChatMessage, leaveScreen offsets, and ChatScreenController vtable.
+bool resolveChatController(PeImage const& pe, ResolvedTargets& out) noexcept {
+    // button.send FNV-1a 32-bit hash = 0x9c96df27 (preceded by mov edx, imm32 = 0xBA)
+    uint8_t const sendImm[5]   = {0xBA, 0x27, 0xDF, 0x96, 0x9C};
+    // button.chat_menu_cancel FNV-1a 32-bit hash = 0x5a9ea4de
+    uint8_t const cancelImm[5] = {0xBA, 0xDE, 0xA4, 0x9E, 0x5A};
+
+    uintptr_t const sendSite = findBytes(pe.text, sendImm, sizeof(sendImm));
+    if (!sendSite || sendSite < pe.text.start + 0x40) return false;
+
+    // Look backwards within 0x40 bytes for `leaq [rip+disp], rax` (48 8d 05 ...) -> button.send lambda vtable
+    auto findPrevLeaRax = [&](uintptr_t site) -> uintptr_t {
+        for (size_t back = 7; back <= 0x38; ++back) {
+            auto const* p = reinterpret_cast<uint8_t const*>(site - back);
+            if (p[0] == 0x48 && p[1] == 0x8D && p[2] == 0x05) {
+                int32_t disp = 0;
+                std::memcpy(&disp, p + 3, 4);
+                uintptr_t const target = (site - back) + 7 + disp;
+                if (inSection(pe.rdata, target)) return target;
+            }
+        }
+        return 0;
+    };
+
+    uintptr_t const sendLambdaVtbl = findPrevLeaRax(sendSite);
+    if (!sendLambdaVtbl) return false;
+    uintptr_t const sendLambdaInvoke = reinterpret_cast<uintptr_t const*>(sendLambdaVtbl)[2];
+    if (!inSection(pe.text, sendLambdaInvoke)) return false;
+
+    // Inside button.send lambda, the first `call rel32` (0xE8) calls ChatScreenController::_sendChatMessage
+    uintptr_t sendChatFn = 0;
+    auto const* sp = reinterpret_cast<uint8_t const*>(sendLambdaInvoke);
+    for (size_t i = 0; i < 0x30; ++i) {
+        if (sp[i] == 0xE8) {
+            int32_t disp = 0;
+            std::memcpy(&disp, sp + i + 1, 4);
+            uintptr_t const target = sendLambdaInvoke + i + 5 + disp;
+            if (inSection(pe.text, target)) {
+                sendChatFn = target;
+                break;
+            }
+        }
+    }
+    if (!sendChatFn) return false;
+    out.sendChatMessageFn = sendChatFn;
+
+    // Verify leaveScreen offsets from button.chat_menu_cancel lambda nearby
+    uintptr_t const cancelSite = findBytes(pe.text, cancelImm, sizeof(cancelImm),
+                                           static_cast<size_t>((sendSite - 0x100) - pe.text.start));
+    if (cancelSite && cancelSite < sendSite) {
+        uintptr_t const cancelVtbl = findPrevLeaRax(cancelSite);
+        if (cancelVtbl) {
+            uintptr_t const cancelInvoke = reinterpret_cast<uintptr_t const*>(cancelVtbl)[2];
+            if (inSection(pe.text, cancelInvoke)) {
+                // Scan cancelInvoke for:
+                //   cmp byte ptr [rdi + offIsDevConsole], 1  (80 bf XX XX 00 00 01)
+                //   mov rcx, [rdi + offScreenModel]          (48 8b 8f XX XX 00 00)
+                //   mov rax, [rax + 0x50]                    (48 8b 40 50)
+                auto const* cp = reinterpret_cast<uint8_t const*>(cancelInvoke);
+                uint32_t devOff   = 0;
+                uint32_t modelOff = 0;
+                bool     hasSlot  = false;
+                for (size_t i = 0; i < 0x360 && (cancelInvoke + i + 8) < pe.text.start + pe.text.size; ++i) {
+                    if (!devOff && cp[i] == 0x80 && cp[i + 1] == 0xBF && cp[i + 4] == 0x00 && cp[i + 5] == 0x00
+                        && cp[i + 6] == 0x01) {
+                        uint32_t v = 0;
+                        std::memcpy(&v, cp + i + 2, 4);
+                        if (v >= 0xC00 && v <= 0x1200) devOff = v;
+                    }
+                    if (devOff && !modelOff && cp[i] == 0x48 && cp[i + 1] == 0x8B && cp[i + 2] == 0x8F
+                        && cp[i + 5] == 0x00 && cp[i + 6] == 0x00) {
+                        uint32_t v = 0;
+                        std::memcpy(&v, cp + i + 3, 4);
+                        if (v >= 0xC00 && v <= 0x1200) {
+                            modelOff = v;
+                            // Check nearby `mov rax, [rax + 0x50]` (48 8b 40 50)
+                            for (size_t j = i + 7; j < i + 0x40; ++j) {
+                                if (cp[j] == 0x48 && cp[j + 1] == 0x8B && cp[j + 2] == 0x40 && cp[j + 3] == 0x50) {
+                                    hasSlot = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (devOff && modelOff && hasSlot) {
+                    out.offIsDevConsole     = devOff;
+                    out.offScreenModel      = modelOff;
+                    out.offLeaveScreenVslot = 0x50;
+                }
+            }
+        }
+    }
+
+    // Find ChatScreenController::tick() as the caller of _sendChatMessage outside sendLambdaInvoke
+    auto const* tbytes = reinterpret_cast<uint8_t const*>(pe.text.start);
+    uintptr_t   tickFn = 0;
+    for (size_t i = 0; i + 5 <= pe.text.size; ++i) {
+        if (tbytes[i] != 0xE8) continue;
+        int32_t disp = 0;
+        std::memcpy(&disp, tbytes + i + 1, 4);
+        if (pe.text.start + i + 5 + disp != sendChatFn) continue;
+        uintptr_t const callerStart = findFuncStart(pe, pe.text.start + i);
+        if (callerStart && callerStart != sendLambdaInvoke) {
+            tickFn = callerStart;
+            break;
+        }
+    }
+    if (tickFn) {
+        uint8_t tickBytes[8];
+        std::memcpy(tickBytes, &tickFn, 8);
+        uintptr_t const tickSlot = findBytes(pe.rdata, tickBytes, 8);
+        if (tickSlot && tickSlot >= pe.rdata.start + 16 && tickSlot + 40 <= pe.rdata.start + pe.rdata.size) {
+            auto const* vtbl = reinterpret_cast<uintptr_t const*>(tickSlot - 16); // tick is slot[2]
+            if (inSection(pe.text, vtbl[0]) && inSection(pe.text, vtbl[6])) {
+                out.chatDtorFn   = vtbl[0];
+                out.chatOnOpenFn = vtbl[6];
+            }
+        }
+    }
+
+    return true;
+}
+
+// Locate GuiData::_addMessage(GuiMessage, ProfanityFilterContext)
+bool resolveGuiAddMessage(PeImage const& pe, ResolvedTargets& out) noexcept {
+    // Magic multiplier for sizeof(GuiMessage) == 0x118 (280 bytes) followed nearby by `cmp rax, 0x65` (101)
+    uint8_t const magic[8]  = {0x8B, 0xAF, 0xF8, 0x8A, 0xAF, 0xF8, 0x8A, 0xAF};
+    uint8_t const cmp101[4] = {0x48, 0x83, 0xF8, 0x65};
+
+    size_t    off     = 0;
+    uintptr_t foundFn = 0;
+    int       matches = 0;
+    while (true) {
+        uintptr_t const hit = findBytes(pe.text, magic, sizeof(magic), off);
+        if (!hit) break;
+        off = static_cast<size_t>(hit - pe.text.start) + 1;
+        if (hit + 32 > pe.text.start + pe.text.size) break;
+        auto const* p = reinterpret_cast<uint8_t const*>(hit);
+        for (size_t j = 8; j + 4 <= 28; ++j) {
+            if (std::memcmp(p + j, cmp101, 4) == 0) {
+                uintptr_t const fn = findFuncStart(pe, hit);
+                if (fn) {
+                    foundFn = fn;
+                    ++matches;
+                }
+                break;
+            }
+        }
+    }
+    if (matches != 1 || !foundFn) return false;
+    out.guiAddMessageFn = foundFn;
+    return true;
+}
+
+// Runtime state
+ResolvedTargets          gTargets{};
+javachat::ChatConfig     gConfig{};
+std::atomic<bool>        gActive{false};
+std::atomic<bool>        gChatOpen{false};
+std::atomic<uint32_t>    gInFlight{0};
+bool                     gMhInitialized = false;
+
+struct InFlightGuard {
+    InFlightGuard() noexcept { gInFlight.fetch_add(1, std::memory_order_acquire); }
+    ~InFlightGuard() noexcept { gInFlight.fetch_sub(1, std::memory_order_release); }
+};
+
+struct PendingMessage {
+    std::string text;
+    double      timestampSec = 0.0;
+    int         messageType  = 0;
+};
+
+std::mutex                 gQueueMutex;
+std::deque<PendingMessage> gPendingQueue;
+javachat::ChatHistory      gHistory;
+
+double nowSec() noexcept {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+// Original function pointers
+using SendChatMessageFn = void (*)(void* self);
+using ChatOnOpenFn      = void (*)(void* self);
+using ChatDtorFn        = void* (*)(void* self, unsigned int flags);
+using GuiAddMessageFn   = void (*)(void* guiData, void* guiMessage, int profanityFilterContext);
+using RenderCleanupFn   = void (*)(void* renderCtx);
+
+SendChatMessageFn gOrigSendChatMessage = nullptr;
+ChatOnOpenFn      gOrigChatOnOpen      = nullptr;
+ChatDtorFn        gOrigChatDtor        = nullptr;
+GuiAddMessageFn   gOrigGuiAddMessage   = nullptr;
+RenderCleanupFn   gOrigRenderCleanup   = nullptr;
+
+void detourSendChatMessage(void* self) {
+    InFlightGuard guard;
+    if (gOrigSendChatMessage) {
+        gOrigSendChatMessage(self);
+    }
+    if (!gActive.load(std::memory_order_acquire) || !gConfig.autoCloseOnSend || !self) return;
+    if (!gTargets.offIsDevConsole || !gTargets.offScreenModel || !gTargets.offLeaveScreenVslot) return;
+
+    auto const* base = reinterpret_cast<uint8_t const*>(self);
+    if (!isReadable(base + gTargets.offIsDevConsole, 1) || !isReadable(base + gTargets.offScreenModel, 8)) return;
+    if (base[gTargets.offIsDevConsole] != 0) return; // keep dev console open
+
+    void* screenModel = *reinterpret_cast<void* const*>(base + gTargets.offScreenModel);
+    if (!isReadable(screenModel, 8)) return;
+    uintptr_t const* vtbl = *reinterpret_cast<uintptr_t const* const*>(screenModel);
+    if (!isReadable(vtbl, gTargets.offLeaveScreenVslot + 8)) return;
+
+    using LeaveScreenFn = void (*)(void* model, MsvcString const* screenName, bool force);
+    auto leaveFn = reinterpret_cast<LeaveScreenFn>(vtbl[gTargets.offLeaveScreenVslot / 8]);
+    if (!leaveFn) return;
+
+    MsvcString empty = MsvcString::makeEmpty();
+    leaveFn(screenModel, &empty, false);
+}
+
+void detourChatOnOpen(void* self) {
+    InFlightGuard guard;
+    if (gActive.load(std::memory_order_acquire)) {
+        gChatOpen.store(true, std::memory_order_release);
+    }
+    if (gOrigChatOnOpen) {
+        gOrigChatOnOpen(self);
+    }
+}
+
+void* detourChatDtor(void* self, unsigned int flags) {
+    InFlightGuard guard;
+    if (gActive.load(std::memory_order_acquire)) {
+        gChatOpen.store(false, std::memory_order_release);
+    }
+    return gOrigChatDtor ? gOrigChatDtor(self, flags) : self;
+}
+
+void detourGuiAddMessage(void* guiData, void* guiMessage, int profanityFilterContext) {
+    InFlightGuard guard;
+    if (gActive.load(std::memory_order_acquire) && guiMessage && isReadable(guiMessage, 0xD8)) {
+        auto const* bytes = reinterpret_cast<uint8_t const*>(guiMessage);
+        int const   type  = *reinterpret_cast<int const*>(bytes + 0x00);
+        // Ignore invalid/out-of-range message types
+        if (type >= 0 && type <= 16) {
+            std::string text;
+            bool        ok = false;
+            // Prefer filteredFullString (+0xb0, has_value at +0xd0) when present and non-empty
+            if (bytes[0xD0] == 1) {
+                auto const* filteredFull = reinterpret_cast<MsvcString const*>(bytes + 0xB0);
+                if (filteredFull->readSafe(text) && !text.empty()) ok = true;
+            }
+            if (!ok) {
+                auto const* fullStr = reinterpret_cast<MsvcString const*>(bytes + 0x90);
+                if (fullStr->readSafe(text) && !text.empty()) ok = true;
+            }
+            if (!ok) {
+                auto const* msgStr = reinterpret_cast<MsvcString const*>(bytes + 0x08);
+                if (msgStr->readSafe(text) && !text.empty()) ok = true;
+            }
+            if (ok && !text.empty()) {
+                std::lock_guard lock(gQueueMutex);
+                if (gPendingQueue.size() >= 200) gPendingQueue.pop_front();
+                gPendingQueue.push_back(PendingMessage{std::move(text), nowSec(), type});
+            }
+        }
+    }
+    if (gOrigGuiAddMessage) {
+        gOrigGuiAddMessage(guiData, guiMessage, profanityFilterContext);
+    }
+}
+
+std::atomic<void const*>   gLastClosedScene{nullptr};
+
+void* resolveDebugFont(void* renderCtx) noexcept {
+    if (!isReadable(renderCtx, 0x120)) return nullptr;
+    auto const* base = reinterpret_cast<uint8_t const*>(renderCtx);
+    void const* repo = *reinterpret_cast<void const* const*>(base + 0xF8);
+    size_t const fontId = *reinterpret_cast<size_t const*>(base + 0x110);
+    if (repo && isReadable(repo, 0x50)) {
+        auto const* rbase = reinterpret_cast<uint8_t const*>(repo);
+        auto const  begin = *reinterpret_cast<uintptr_t const*>(rbase + 0x40);
+        auto const  end   = *reinterpret_cast<uintptr_t const*>(rbase + 0x48);
+        if (begin && end > begin) {
+            size_t const count = (end - begin) / 16; // vector<shared_ptr<Font>>
+            if (fontId < count) {
+                auto const* sp = reinterpret_cast<void* const*>(begin + fontId * 16);
+                if (isReadable(sp, 8) && *sp) return *sp;
+            }
+        }
+    }
+    // Fallback to mDefaultFont (+0x100)
+    void* defFont = *reinterpret_cast<void* const*>(base + 0x100);
+    return defFont;
+}
+
+void renderChatOverlay(void* renderCtx) noexcept {
+    try {
+        {
+            std::deque<PendingMessage> batch;
+            {
+                std::lock_guard lock(gQueueMutex);
+                if (!gPendingQueue.empty()) batch.swap(gPendingQueue);
+            }
+            for (auto const& m : batch) {
+                gHistory.pushMessage(m.text, m.timestampSec, gConfig, m.messageType);
+            }
+        }
+
+        bool const   chatOpen = gChatOpen.load(std::memory_order_acquire);
+        double const now      = nowSec();
+        if (!chatOpen && !gHistory.hasVisibleClosedMessages(now, gConfig)) return;
+
+        void const* curScene = nullptr;
+        if (isReadable(renderCtx, 0x128)) {
+            curScene = *reinterpret_cast<void const* const*>(reinterpret_cast<uint8_t const*>(renderCtx) + 0x120);
+        }
+        if (!chatOpen) {
+            if (curScene) gLastClosedScene.store(curScene, std::memory_order_release);
+        } else {
+            // Avoid double-drawing on the background hud_screen while chat_screen is open.
+            void const* hudScene = gLastClosedScene.load(std::memory_order_acquire);
+            if (hudScene && curScene == hudScene) return;
+        }
+
+        using GetFullClipFn = RectangleArea* (*)(void const* ctx, RectangleArea* out);
+        using FillRectFn    = void (*)(void* ctx, RectangleArea const& rect, Color const& color, float alpha);
+        using DrawTextSvFn  = void (*)(void* ctx, void* font, RectangleArea const& rect, std::string_view text,
+                                       Color const& color, float alpha, uint32_t alignment,
+                                       TextMeasureData const& textData, CaretMeasureData const& caretData);
+        using FlushTextFn   = void (*)(void* ctx, float deltaTime, std::optional<float> obfuscateSwitchTime);
+
+        auto getClip = reinterpret_cast<GetFullClipFn>(gTargets.renderGetFullClipFn);
+        auto fill    = reinterpret_cast<FillRectFn>(gTargets.renderFillRectFn);
+        auto drawSv  = reinterpret_cast<DrawTextSvFn>(gTargets.renderDrawTextSvFn);
+        auto flush   = reinterpret_cast<FlushTextFn>(gTargets.renderFlushTextFn);
+
+        RectangleArea clip{};
+        getClip(renderCtx, &clip);
+        if (!(clip.x0 == 0.0f && clip.y0 == 0.0f && clip.x1 >= 160.0f && clip.y1 >= 100.0f
+              && clip.x1 <= 16384.0f && clip.y1 <= 16384.0f)) {
+            return;
+        }
+
+        void* font = resolveDebugFont(renderCtx);
+        if (!font) return;
+
+        auto const view = gHistory.buildView(
+            clip.x1,
+            clip.y1,
+            chatOpen,
+            now,
+            gConfig,
+            [](std::string_view sv) { return javachat::estimateTextWidth(sv, gConfig.fontScale); }
+        );
+        if (view.lines.empty()) return;
+
+        Color const           kBlack{0.0f, 0.0f, 0.0f, 1.0f};
+        Color const           kWhite{1.0f, 1.0f, 1.0f, 1.0f};
+        TextMeasureData const measure{gConfig.fontScale, gConfig.lineSpacing, gConfig.textShadow, false, false, 0u};
+        CaretMeasureData const caret{0, false};
+
+        for (auto const& line : view.lines) {
+            RectangleArea box{line.rect.x0, line.rect.x1, line.rect.y0, line.rect.y1};
+            if (line.bgAlpha > 0.001f) {
+                fill(renderCtx, box, kBlack, line.bgAlpha);
+            }
+            if (line.textAlpha > 0.001f && !line.text.empty()) {
+                box.x0 += 2.0f;
+                drawSv(renderCtx, font, box, std::string_view(line.text), kWhite, line.textAlpha, 0u, measure, caret);
+            }
+        }
+        flush(renderCtx, 0.0f, std::nullopt);
+    } catch (...) {
+    }
+}
+
+void detourRenderCleanup(void* renderCtx) {
+    InFlightGuard guard;
+    if (gActive.load(std::memory_order_acquire) && renderCtx) {
+        renderChatOverlay(renderCtx);
+    }
+    if (gOrigRenderCleanup) {
+        gOrigRenderCleanup(renderCtx);
+    }
+}
+
+bool createAndEnable(uintptr_t target, void* detour, void** orig) noexcept {
+    if (!target) return false;
+    if (MH_CreateHook(reinterpret_cast<LPVOID>(target), detour, orig) != MH_OK) return false;
+    if (MH_EnableHook(reinterpret_cast<LPVOID>(target)) != MH_OK) return false;
+    return true;
+}
+
+} // namespace
+
+HookInstallReport installNativeHooks(javachat::ChatConfig const& cfg) noexcept {
+    HookInstallReport report{};
+    gConfig = cfg;
+
+    PeImage pe{};
+    if (!parseHostPe(pe)) {
+        report.summary = "hooks=skipped(pe)";
+        return report;
+    }
+
+    ResolvedTargets t{};
+    bool const hasChat   = resolveChatController(pe, t);
+    bool const hasAddMsg = resolveGuiAddMessage(pe, t);
+    bool const hasRender = resolveRenderContext(pe, t);
+
+    if (!hasChat && !hasAddMsg && !hasRender) {
+        report.summary = "hooks=skipped(no-signatures)";
+        return report;
+    }
+
+    if (!gMhInitialized) {
+        if (MH_Initialize() != MH_OK) {
+            report.summary = "hooks=failed(mh-init)";
+            return report;
+        }
+        gMhInitialized = true;
+    }
+
+    gTargets = t;
+
+    if (hasChat && t.sendChatMessageFn && t.offIsDevConsole && t.offScreenModel && t.offLeaveScreenVslot) {
+        report.autoCloseReady = createAndEnable(
+            t.sendChatMessageFn,
+            reinterpret_cast<void*>(&detourSendChatMessage),
+            reinterpret_cast<void**>(&gOrigSendChatMessage)
+        );
+    }
+    if (hasChat && t.chatOnOpenFn && t.chatDtorFn) {
+        bool const okOpen = createAndEnable(
+            t.chatOnOpenFn,
+            reinterpret_cast<void*>(&detourChatOnOpen),
+            reinterpret_cast<void**>(&gOrigChatOnOpen)
+        );
+        bool const okDtor = createAndEnable(
+            t.chatDtorFn,
+            reinterpret_cast<void*>(&detourChatDtor),
+            reinterpret_cast<void**>(&gOrigChatDtor)
+        );
+        report.chatStateReady = okOpen && okDtor;
+    }
+    if (hasAddMsg && t.guiAddMessageFn) {
+        report.addMessageReady = createAndEnable(
+            t.guiAddMessageFn,
+            reinterpret_cast<void*>(&detourGuiAddMessage),
+            reinterpret_cast<void**>(&gOrigGuiAddMessage)
+        );
+    }
+    if (hasRender && t.renderCleanupFn) {
+        report.renderReady = createAndEnable(
+            t.renderCleanupFn,
+            reinterpret_cast<void*>(&detourRenderCleanup),
+            reinterpret_cast<void**>(&gOrigRenderCleanup)
+        );
+    }
+
+    gActive.store(true, std::memory_order_release);
+
+    std::ostringstream ss;
+    ss << "hooks(autoClose=" << (report.autoCloseReady ? "ok" : "off")
+       << ",chatState=" << (report.chatStateReady ? "ok" : "off")
+       << ",addMsg=" << (report.addMessageReady ? "ok" : "off")
+       << ",render=" << (report.renderReady ? "ok" : "off") << ")";
+    report.summary = ss.str();
+    return report;
+}
+
+void uninstallNativeHooks() noexcept {
+    gActive.store(false, std::memory_order_release);
+    if (!gMhInitialized) return;
+    MH_DisableHook(MH_ALL_HOOKS);
+    while (gInFlight.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
+    MH_Uninitialize();
+    gMhInitialized = false;
+}
+
+} // namespace standalone

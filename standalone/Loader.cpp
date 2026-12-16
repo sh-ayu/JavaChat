@@ -1,8 +1,10 @@
+#include "NativeHooks.h"
 #include "core/ChatConfig.h"
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace standalone {
@@ -12,8 +14,8 @@ std::string chat(javachat::ChatConfig const&);
 constexpr char manifest[] = R"({
  "format_version":2,
  "header":{"name":"JavaChat Standalone","description":"Windows chat HUD. Disable this pack to restore vanilla chat.",
- "uuid":"caa83a1f-a899-4a9f-9ce5-8aac631106ba","version":[0,1,0],"min_engine_version":[1,26,60]},
- "modules":[{"type":"resources","uuid":"460e29ae-e222-481e-bcf8-e49d6c6abe64","version":[0,1,0]}]
+ "uuid":"caa83a1f-a899-4a9f-9ce5-8aac631106ba","version":[0,2,0],"min_engine_version":[1,26,60]},
+ "modules":[{"type":"resources","uuid":"460e29ae-e222-481e-bcf8-e49d6c6abe64","version":[0,2,0]}]
 })";
 
 fs::path modulePath(HMODULE module) {
@@ -55,7 +57,7 @@ void write(fs::path const& file,std::string const& data) {
         throw std::runtime_error("write");
 }
 
-char const* prepare(fs::path const& mod,fs::path const& exe) {
+std::string prepare(fs::path const& mod,fs::path const& exe) {
     auto root = exe.parent_path();
     if (!supported(exe)) return "Unsupported game version. Expected 1.26.60.5 or 1.26.70.3";
     if (fs::exists(root/L"PreLoader.dll") || (mod.filename() != L"JavaChat" && fs::exists(root/L"mods/JavaChat/JavaChat.dll")))
@@ -67,20 +69,22 @@ char const* prepare(fs::path const& mod,fs::path const& exe) {
     if (!fs::exists(cfgPath)) {
         write(cfgPath,R"({"enabled":true,"width":320,"closedHeight":90,"openHeight":180,
  "leftOffset":2,"bottomOffset":40,"fontScale":1,"textShadow":true,"lineSpacing":0,
- "backgroundOpacity":0.5,"fadeDelaySec":9,"fadeDurationSec":1})");
+ "backgroundOpacity":0.5,"fadeDelaySec":9,"fadeDurationSec":1,"autoCloseOnSend":true})");
     }
     std::string warning;
     if (!javachat::parseConfigJson(read(cfgPath),cfg,&warning) || !warning.empty())
         return "Invalid standalone.json. Kept previous UI.";
     auto pack = shared/L"resource_packs/JavaChatStandalone";
     if (fs::exists(pack) && (!fs::is_regular_file(pack/L"manifest.json") ||
-                             read(pack/L"manifest.json") != manifest))
+                             read(pack/L"manifest.json").find("caa83a1f-a899-4a9f-9ce5-8aac631106ba") == std::string::npos))
         return "Existing unrelated pack or modified manifest. No changes.";
     fs::create_directories(pack/L"ui");
     write(pack/L"ui/hud_screen.json",hud(cfg));
     write(pack/L"ui/chat_screen.json",chat(cfg));
     write(pack/L"manifest.json",manifest);
-    return cfg.enabled ? "Ready. Activate JavaChat Standalone in Global Resources." : "Disabled";
+    if (!cfg.enabled) return "Disabled";
+    auto hooks = installNativeHooks(cfg);
+    return "Ready. Activate JavaChat Standalone in Global Resources. [" + hooks.summary + "]";
 }
 
 DWORD WINAPI run(void* self) noexcept {
@@ -89,7 +93,7 @@ DWORD WINAPI run(void* self) noexcept {
         auto mod = modulePath(static_cast<HMODULE>(self)).parent_path();
         if (_wcsicmp(exe.filename().c_str(),L"Minecraft.Windows.exe") ||
             !fs::equivalent(mod.parent_path(),exe.parent_path()/L"mods")) return 0;
-        char const* status;
+        std::string status;
         try { status = prepare(mod,exe); }
         catch (...) { status = "Failed to generate UI. Check config and folder permissions."; }
         std::ofstream(mod/L"standalone.log") << status << '\n';
@@ -102,9 +106,12 @@ DWORD WINAPI run(void* self) noexcept {
 // Do not perform filesystem/version work or wait for a worker under loader lock.
 BOOL WINAPI DllMain(HINSTANCE self,DWORD reason,LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(self);
         HANDLE thread = CreateThread(nullptr,0,standalone::run,self,0,nullptr);
         if (!thread) return FALSE;
         CloseHandle(thread);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        standalone::uninstallNativeHooks();
     }
     return TRUE;
 }

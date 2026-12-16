@@ -21,10 +21,13 @@ DLL は同じフォルダに standalone.json を生成し、起動ごとに設�
 値は GUI 座標、秒、透明度は 0〜1。変更後は再起動する。enabled=false は空の UI 定義に戻す。
 設定が壊れていた場合は前回の生成結果を残す。パックの有効化順序は変更しない。
 HUD は左下に移し、開いたチャットは背景を透明にして履歴の幅と高さを変更する。
-0.1.1 ではキーボード操作時の上部バーと左右のボタンを外し、下部に高さ 12 の半透明入力欄を表示する。
-Enter で送信、Esc で閉じる。タッチ時は標準の操作部を残す。
-受信、フィルター、入力、送信、履歴、コマンド候補にはゲーム標準の処理を使用。
-LeviLamina 版固有の履歴検索、重複集約、ChatHeads 連携、独自候補表示、/jchat は未実装。
+0.2.0 では MinHook (BSD-2-Clause) によるネイティブフックを導入し、以下を DLL 単体で実装した。
+- ChatScreenController::_sendChatMessage フックによる Enter 送信後の自動クローズ (autoCloseOnSend)
+- GuiData::_addMessage フック + ChatHistory 共通コアによるリアルタイム受信・自動折り返し・重複集約・フェード
+- MinecraftUIRenderContext::cleanup フック + drawText(string_view) によるピクセルフォントでの左下チャット描画
+- JavaChatUI 準拠の入力バー（Tab / Shift+Tab 補完、上下履歴、単一 Esc クローズ、$font_type: default）
+未対応バージョンや解決失敗時は該当フックを安全にスキップする。
+LeviLamina 版固有の履歴検索、/locate 座標コピー、ChatHeads 連携、/jchat コマンドは未実装。
 同じ UI を変更する別パックとの互換性、ゲーム内の描画・入力は未確認。
 
 ## ビルド
