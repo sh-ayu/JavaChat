@@ -113,3 +113,34 @@ NODELETE を設定しているため更新後はゲームプロセスを再起�
 - package.py now emits JavaChat.mcmod and JavaChat.levipack (same contents,
   including resources/minecraft_resource_packs/JavaChatHud); JavaChatHud.mcpack
   remains as a standalone manual pack for other setups.
+
+
+## 2026-12-16 0.2.1 device verification
+
+- Device: Xiaomi 13T (XIG04), Android 15, Google Play Minecraft 1.26.71.1,
+  LeviLauncher 1.7.1, arm64-v8a. Test world マイ ワールド (BvsH9z4jL4k=).
+- Deployed by extracting JavaChat.mcmod into mods/JavaChat with adb (mods_config
+  enabled=true, no config.json). libJavaChat.so SHA-256 fcd2cea9...42c43.
+- Confirmed: logcat "JavaChat: HUD enabled" on launch; resource pack was applied
+  automatically (global_resource_packs.json JavaChatHud [0,8,1], managed folder
+  resource_packs/levilauncher_rp_10eb0fb0-..., textures present) without the
+  per-world world_resource_packs.json entry (left empty).
+- Confirmed in game: chat opens with the dark Java bar (x on the left, white
+  arrow on the right, hidden header); typing with Gboard and sending by the
+  keyboard Enter key delivered a message; hiding the keyboard and tapping x
+  closed the chat screen and the message appeared once at bottom-left in the
+  JavaChat HUD, then faded out (delay 9 s + 1 s fade) as expected.
+- Fade timing note: the fade timer counts from message receipt (add hook), even
+  while the chat screen is still open. A message sent more than ~10 s before
+  closing chat is already expired and will not show in the closed HUD; that is
+  expected, not a capture failure.
+- Recovery confirmed: setting JavaChat enabled=false in mods_config.json and
+  launching made LeviLauncher remove the managed pack (global_resource_packs.json
+  became [], resource_packs empty), the mod did not load, and opening chat showed
+  the vanilla Bedrock chat screen (dim, 終了/チャット header, keyboard/gear buttons,
+  grey input bar). Re-enabling restored the pack [0,8,1] and HUD enabled again.
+- Not verified: importing/upgrading through the LeviLauncher UI (files were
+  updated over adb), the unsupported-profile rejection path, hook detach failure
+  retry on device, real finger tap on the arrow while Gboard is visible, Japanese
+  IME composition, multiplayer, LeviLauncher 1.7.8 (1.7.1 used; update prompt
+  cancelled).
