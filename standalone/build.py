@@ -48,6 +48,7 @@ build(
     root / "src/core/ChatConfig.cpp",
     root / "src/core/ChatFormatter.cpp",
     root / "src/core/ChatHistory.cpp",
+    root / "src/core/CommandSuggestions.cpp",
     *mh_objs,
     "version.lib",
 )
@@ -102,13 +103,9 @@ int main() {
         screen = ui["chat_screen"]
         assert screen["$screen_content"] == "chat.jc_keyboard_content"
         assert screen["variables"][0]["$screen_content"] == "chat.chat_screen_content"
-        box = ui["jc_text_edit_box@common.text_edit_box"]
+        box = ui["jc_text_edit_box@chat.text_edit_box"]
         assert box["$font_type"] == "default"
-        mappings = {(m.get("from_button_id"), m.get("to_button_id")) for m in box["button_mappings"]}
-        assert ("button.menu_autocomplete", "button.chat_autocomplete") in mappings
-        assert ("button.menu_autocomplete_back", "button.chat_autocomplete_back") in mappings
-        assert ("button.menu_textedit_up", "button.chat_previous_message") in mappings
-        assert ("button.menu_textedit_down", "button.chat_next_message") in mappings
+        assert box["$text_background_default"] == box["$text_background_hover"] == "chat.jc_input_bg"
         kb = ui["jc_keyboard_content"]
         kb_maps = {(m.get("from_button_id"), m.get("to_button_id")) for m in kb["button_mappings"]}
         assert ("button.menu_cancel", "button.chat_menu_cancel") in kb_maps

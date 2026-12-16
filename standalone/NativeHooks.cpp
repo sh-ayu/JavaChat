@@ -2,6 +2,7 @@
 
 #include "core/ChatFormatter.h"
 #include "core/ChatHistory.h"
+#include "core/CommandSuggestions.h"
 
 #include "MinHook.h"
 
@@ -172,6 +173,8 @@ struct CaretMeasureData {
 struct ResolvedTargets {
     // ChatScreenController
     uintptr_t sendChatMessageFn    = 0;
+    uintptr_t chatCancelVtbl       = 0;
+    uintptr_t chatCancelInvoke     = 0;
     uintptr_t chatOnOpenFn         = 0;
     uintptr_t chatDtorFn           = 0;
     uint32_t  offIsDevConsole      = 0;
@@ -185,6 +188,7 @@ struct ResolvedTargets {
     uintptr_t renderCtxVtbl        = 0;
     uintptr_t renderCleanupFn      = 0;
     uintptr_t renderDrawTextSvFn   = 0;
+    uintptr_t renderDrawTextStrFn  = 0;
     uintptr_t renderFlushTextFn    = 0;
     uintptr_t renderFillRectFn     = 0;
     uintptr_t renderGetFullClipFn  = 0;
@@ -228,13 +232,14 @@ bool resolveRenderContext(PeImage const& pe, ResolvedTargets& out) noexcept {
 
     if (matches != 1 || !foundVtbl) return false;
     auto const* vtbl = reinterpret_cast<uintptr_t const*>(foundVtbl);
-    if (!inSection(pe.text, vtbl[5]) || !inSection(pe.text, vtbl[7]) || !inSection(pe.text, vtbl[16])
-        || !inSection(pe.text, vtbl[27]) || !inSection(pe.text, vtbl[30])) {
+    if (!inSection(pe.text, vtbl[5]) || !inSection(pe.text, vtbl[6]) || !inSection(pe.text, vtbl[7])
+        || !inSection(pe.text, vtbl[16]) || !inSection(pe.text, vtbl[27]) || !inSection(pe.text, vtbl[30])) {
         return false;
     }
 
     out.renderCtxVtbl       = foundVtbl;
     out.renderDrawTextSvFn  = vtbl[5];
+    out.renderDrawTextStrFn = vtbl[6];
     out.renderFlushTextFn   = vtbl[7];
     out.renderFillRectFn    = vtbl[16];
     out.renderGetFullClipFn = vtbl[27];
@@ -296,6 +301,8 @@ bool resolveChatController(PeImage const& pe, ResolvedTargets& out) noexcept {
         if (cancelVtbl) {
             uintptr_t const cancelInvoke = reinterpret_cast<uintptr_t const*>(cancelVtbl)[2];
             if (inSection(pe.text, cancelInvoke)) {
+                out.chatCancelVtbl   = cancelVtbl;
+                out.chatCancelInvoke = cancelInvoke;
                 // Scan cancelInvoke for:
                 //   cmp byte ptr [rdi + offIsDevConsole], 1  (80 bf XX XX 00 00 01)
                 //   mov rcx, [rdi + offScreenModel]          (48 8b 8f XX XX 00 00)
@@ -435,12 +442,23 @@ using ChatOnOpenFn      = void (*)(void* self);
 using ChatDtorFn        = void* (*)(void* self, unsigned int flags);
 using GuiAddMessageFn   = void (*)(void* guiData, void* guiMessage, int profanityFilterContext);
 using RenderCleanupFn   = void (*)(void* renderCtx);
+using DrawTextSvFn      = void (*)(void* ctx, void* font, RectangleArea const& rect, std::string_view text,
+                                   Color const& color, float alpha, uint32_t alignment,
+                                   TextMeasureData const& textData, CaretMeasureData const& caretData);
+using DrawTextStrFn     = void (*)(void* ctx, void* font, RectangleArea const& rect, MsvcString* text,
+                                   Color const& color, float alpha, uint32_t alignment,
+                                   TextMeasureData const& textData, CaretMeasureData const& caretData);
 
 SendChatMessageFn gOrigSendChatMessage = nullptr;
 ChatOnOpenFn      gOrigChatOnOpen      = nullptr;
 ChatDtorFn        gOrigChatDtor        = nullptr;
 GuiAddMessageFn   gOrigGuiAddMessage   = nullptr;
 RenderCleanupFn   gOrigRenderCleanup   = nullptr;
+DrawTextSvFn      gOrigDrawTextSv      = nullptr;
+DrawTextStrFn     gOrigDrawTextStr     = nullptr;
+
+thread_local bool                    tInOurDraw = false;
+thread_local std::deque<std::string> tSyntaxPool;
 
 void detourSendChatMessage(void* self) {
     InFlightGuard guard;
@@ -448,23 +466,22 @@ void detourSendChatMessage(void* self) {
         gOrigSendChatMessage(self);
     }
     if (!gActive.load(std::memory_order_acquire) || !gConfig.autoCloseOnSend || !self) return;
-    if (!gTargets.offIsDevConsole || !gTargets.offScreenModel || !gTargets.offLeaveScreenVslot) return;
+    if (!gTargets.offIsDevConsole || !gTargets.chatCancelVtbl || !gTargets.chatCancelInvoke) return;
 
     auto const* base = reinterpret_cast<uint8_t const*>(self);
-    if (!isReadable(base + gTargets.offIsDevConsole, 1) || !isReadable(base + gTargets.offScreenModel, 8)) return;
+    if (!isReadable(base + gTargets.offIsDevConsole, 1)) return;
     if (base[gTargets.offIsDevConsole] != 0) return; // keep dev console open
 
-    void* screenModel = *reinterpret_cast<void* const*>(base + gTargets.offScreenModel);
-    if (!isReadable(screenModel, 8)) return;
-    uintptr_t const* vtbl = *reinterpret_cast<uintptr_t const* const*>(screenModel);
-    if (!isReadable(vtbl, gTargets.offLeaveScreenVslot + 8)) return;
-
-    using LeaveScreenFn = void (*)(void* model, MsvcString const* screenName, bool force);
-    auto leaveFn = reinterpret_cast<LeaveScreenFn>(vtbl[gTargets.offLeaveScreenVslot / 8]);
-    if (!leaveFn) return;
-
-    MsvcString empty = MsvcString::makeEmpty();
-    leaveFn(screenModel, &empty, false);
+    // Invoke ChatScreenController's own button.chat_menu_cancel handler (same path as Esc):
+    // calls screenModel->leaveScreen, hides keyboard, and fires ScreenController's leave callback.
+    struct CancelClosure {
+        uintptr_t vtbl;
+        void*     controller;
+    };
+    using CancelInvokeFn = uint32_t (*)(CancelClosure* closure, void* propertyBag);
+    CancelClosure closure{gTargets.chatCancelVtbl, self};
+    auto          cancelFn = reinterpret_cast<CancelInvokeFn>(gTargets.chatCancelInvoke);
+    cancelFn(&closure, nullptr);
 }
 
 void detourChatOnOpen(void* self) {
@@ -599,14 +616,11 @@ void renderChatOverlay(void* renderCtx) noexcept {
 
         using GetFullClipFn = RectangleArea* (*)(void const* ctx, RectangleArea* out);
         using FillRectFn    = void (*)(void* ctx, RectangleArea const& rect, Color const& color, float alpha);
-        using DrawTextSvFn  = void (*)(void* ctx, void* font, RectangleArea const& rect, std::string_view text,
-                                       Color const& color, float alpha, uint32_t alignment,
-                                       TextMeasureData const& textData, CaretMeasureData const& caretData);
         using FlushTextFn   = void (*)(void* ctx, float deltaTime, std::optional<float> obfuscateSwitchTime);
 
         auto getClip = reinterpret_cast<GetFullClipFn>(gTargets.renderGetFullClipFn);
         auto fill    = reinterpret_cast<FillRectFn>(gTargets.renderFillRectFn);
-        auto drawSv  = reinterpret_cast<DrawTextSvFn>(gTargets.renderDrawTextSvFn);
+        auto drawSv  = gOrigDrawTextSv ? gOrigDrawTextSv : reinterpret_cast<DrawTextSvFn>(gTargets.renderDrawTextSvFn);
         auto flush   = reinterpret_cast<FlushTextFn>(gTargets.renderFlushTextFn);
 
         RectangleArea clip{};
@@ -629,11 +643,12 @@ void renderChatOverlay(void* renderCtx) noexcept {
         );
         if (view.lines.empty()) return;
 
-        Color const           kBlack{0.0f, 0.0f, 0.0f, 1.0f};
-        Color const           kWhite{1.0f, 1.0f, 1.0f, 1.0f};
-        TextMeasureData const measure{gConfig.fontScale, gConfig.lineSpacing, gConfig.textShadow, false, false, 0u};
+        Color const            kBlack{0.0f, 0.0f, 0.0f, 1.0f};
+        Color const            kWhite{1.0f, 1.0f, 1.0f, 1.0f};
+        TextMeasureData const  measure{gConfig.fontScale, gConfig.lineSpacing, gConfig.textShadow, false, false, 0u};
         CaretMeasureData const caret{0, false};
 
+        tInOurDraw = true;
         for (auto const& line : view.lines) {
             RectangleArea box{line.rect.x0, line.rect.x1, line.rect.y0, line.rect.y1};
             if (line.bgAlpha > 0.001f) {
@@ -645,8 +660,96 @@ void renderChatOverlay(void* renderCtx) noexcept {
             }
         }
         flush(renderCtx, 0.0f, std::nullopt);
+        tInOurDraw = false;
     } catch (...) {
+        tInOurDraw = false;
     }
+}
+
+bool isChatInputRect(void* renderCtx, RectangleArea const& rect) noexcept {
+    if (!gTargets.renderGetFullClipFn) return false;
+    using GetFullClipFn = RectangleArea* (*)(void const* ctx, RectangleArea* out);
+    auto          getClip = reinterpret_cast<GetFullClipFn>(gTargets.renderGetFullClipFn);
+    RectangleArea clip{};
+    getClip(renderCtx, &clip);
+    if (!(clip.y1 >= 100.0f && clip.y1 <= 16384.0f)) return false;
+    // Bottom 12px input bar sits within the bottom 24px of the screen.
+    return rect.y0 >= (clip.y1 - 24.0f) && rect.y0 <= clip.y1;
+}
+
+void detourDrawTextSv(
+    void*                   ctx,
+    void*                   font,
+    RectangleArea const&    rect,
+    std::string_view        text,
+    Color const&            color,
+    float                   alpha,
+    uint32_t                alignment,
+    TextMeasureData const&  textData,
+    CaretMeasureData const& caretData
+) {
+    InFlightGuard guard;
+    if (!gOrigDrawTextSv) return;
+    if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire) && !tInOurDraw && ctx
+        && isChatInputRect(ctx, rect)) {
+        if (void* pixelFont = resolveChatFont(ctx)) {
+            font = pixelFont;
+        }
+        if (!text.empty() && text.front() == '/') {
+            try {
+                std::string colored = javachat::formatJavaCommandSyntax(text, {}, true, true);
+                if (!colored.empty()) {
+                    if (tSyntaxPool.size() > 64) tSyntaxPool.clear();
+                    tSyntaxPool.push_back(std::move(colored));
+                    TextMeasureData td = textData;
+                    td.showColorSymbol = false;
+                    gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment, td,
+                                    caretData);
+                    return;
+                }
+            } catch (...) {
+            }
+        }
+    }
+    gOrigDrawTextSv(ctx, font, rect, text, color, alpha, alignment, textData, caretData);
+}
+
+void detourDrawTextStr(
+    void*                   ctx,
+    void*                   font,
+    RectangleArea const&    rect,
+    MsvcString*             text,
+    Color const&            color,
+    float                   alpha,
+    uint32_t                alignment,
+    TextMeasureData const&  textData,
+    CaretMeasureData const& caretData
+) {
+    InFlightGuard guard;
+    if (!gOrigDrawTextStr) return;
+    if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire) && !tInOurDraw && ctx
+        && text && isChatInputRect(ctx, rect)) {
+        if (void* pixelFont = resolveChatFont(ctx)) {
+            font = pixelFont;
+        }
+        std::string plain;
+        if (text->readSafe(plain) && !plain.empty() && plain.front() == '/' && gOrigDrawTextSv) {
+            try {
+                std::string colored = javachat::formatJavaCommandSyntax(plain, {}, true, true);
+                if (!colored.empty()) {
+                    if (tSyntaxPool.size() > 64) tSyntaxPool.clear();
+                    tSyntaxPool.push_back(std::move(colored));
+                    TextMeasureData td = textData;
+                    td.showColorSymbol = false;
+                    gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment, td,
+                                    caretData);
+                    return;
+                }
+            } catch (...) {
+            }
+        }
+    }
+    gOrigDrawTextStr(ctx, font, rect, text, color, alpha, alignment, textData, caretData);
 }
 
 void detourRenderCleanup(void* renderCtx) {
@@ -657,6 +760,7 @@ void detourRenderCleanup(void* renderCtx) {
     if (gOrigRenderCleanup) {
         gOrigRenderCleanup(renderCtx);
     }
+    tSyntaxPool.clear();
 }
 
 bool createAndEnable(uintptr_t target, void* detour, void** orig) noexcept {
@@ -698,7 +802,7 @@ HookInstallReport installNativeHooks(javachat::ChatConfig const& cfg) noexcept {
 
     gTargets = t;
 
-    if (hasChat && t.sendChatMessageFn && t.offIsDevConsole && t.offScreenModel && t.offLeaveScreenVslot) {
+    if (hasChat && t.sendChatMessageFn && t.offIsDevConsole && t.chatCancelVtbl && t.chatCancelInvoke) {
         report.autoCloseReady = createAndEnable(
             t.sendChatMessageFn,
             reinterpret_cast<void*>(&detourSendChatMessage),
@@ -731,6 +835,20 @@ HookInstallReport installNativeHooks(javachat::ChatConfig const& cfg) noexcept {
             reinterpret_cast<void*>(&detourRenderCleanup),
             reinterpret_cast<void**>(&gOrigRenderCleanup)
         );
+        if (t.renderDrawTextSvFn) {
+            createAndEnable(
+                t.renderDrawTextSvFn,
+                reinterpret_cast<void*>(&detourDrawTextSv),
+                reinterpret_cast<void**>(&gOrigDrawTextSv)
+            );
+        }
+        if (t.renderDrawTextStrFn) {
+            createAndEnable(
+                t.renderDrawTextStrFn,
+                reinterpret_cast<void*>(&detourDrawTextStr),
+                reinterpret_cast<void**>(&gOrigDrawTextStr)
+            );
+        }
     }
 
     gActive.store(true, std::memory_order_release);

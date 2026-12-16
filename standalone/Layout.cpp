@@ -27,8 +27,9 @@ std::string hud(ChatConfig const& c) {
 })";
 }
 
-// Match JavaChatUI's lightweight bottom 12px input bar with full Tab autocomplete,
-// Shift+Tab reverse autocomplete, Up/Down history, single-Esc close, and pixel font.
+// Inherit vanilla chat.text_edit_box so Bedrock's built-in Tab / Shift+Tab autocomplete
+// and command intellisense stay intact, while keeping JavaChat's 12px bottom input bar
+// and single-Esc close.
 std::string chat(ChatConfig const& c) {
     if (!c.enabled) return R"({"namespace":"chat"})";
     std::ostringstream out;
@@ -63,18 +64,12 @@ std::string chat(ChatConfig const& c) {
     "size": ["100%", "100%"],
     "alpha": )" << c.backgroundOpacity << R"(
   },
-  "jc_text_edit_box@common.text_edit_box": {
+  "jc_text_edit_box@chat.text_edit_box": {
     "anchor_from": "top_left",
     "anchor_to": "top_left",
     "size": ["100%", "100%"],
-    "max_length": "$max_text_edit_length",
-    "always_listening": true,
-    "$text_box_name": "#message_text_box",
-    "$text_edit_box_content_binding_name": "#message_text_box_content",
     "default_focus_precedence": 1,
-    "$focus_id": "text_edit_box_focus_id",
     "$focus_override_left": "",
-    "$text_box_tts_header": "accessibility.chat.tts.textboxTitle",
     "$text_background_default": "chat.jc_input_bg",
     "$text_background_hover": "chat.jc_input_bg",
     "$text_edit_clipping_panel_size": ["100% + 2px", "100% + 4px"],
@@ -83,101 +78,7 @@ std::string chat(ChatConfig const& c) {
     "$font_type": "default",
     "$shadow": )" << c.textShadow << R"(,
     "$text_alignment": "left",
-    "$place_holder_text": "",
-    "bindings": [
-      {
-        "binding_type": "$text_edit_box_enabled_binding_type",
-        "binding_collection_name": "$text_edit_box_grid_collection_name",
-        "binding_name": "$text_box_enabled_binding_name",
-        "binding_name_override": "#enabled"
-      },
-      {
-        "binding_name": "#text_edit_box_focus_override_up",
-        "binding_name_override": "#focus_change_up"
-      },
-      {
-        "binding_name": "#text_edit_box_focus_override_down",
-        "binding_name_override": "#focus_change_down"
-      }
-    ],
-    "button_mappings": [
-      {
-        "from_button_id": "button.menu_select",
-        "to_button_id": "$text_edit_box_selected_to_button_id",
-        "handle_select": true,
-        "handle_deselect": false,
-        "mapping_type": "pressed"
-      },
-      {
-        "from_button_id": "button.menu_select",
-        "to_button_id": "$text_edit_box_selected_to_button_id",
-        "handle_select": false,
-        "handle_deselect": true,
-        "mapping_type": "global",
-        "consume_event": false
-      },
-      {
-        "from_button_id": "button.menu_ok",
-        "to_button_id": "$text_edit_box_selected_to_button_id",
-        "handle_select": true,
-        "handle_deselect": false,
-        "mapping_type": "pressed"
-      },
-      {
-        "from_button_id": "button.menu_ok",
-        "to_button_id": "$text_edit_box_selected_to_button_id",
-        "handle_select": false,
-        "handle_deselect": false,
-        "mapping_type": "global"
-      },
-      {
-        "from_button_id": "button.menu_cancel",
-        "to_button_id": "$text_edit_box_deselected_to_button_id",
-        "handle_select": false,
-        "handle_deselect": true,
-        "consume_event": false,
-        "mapping_type": "global"
-      },
-      {
-        "to_button_id": "$text_edit_box_hovered_button_id",
-        "mapping_type": "pressed"
-      },
-      {
-        "from_button_id": "$text_edit_box_clear_from_button_id",
-        "to_button_id": "$text_edit_box_clear_to_button_id",
-        "handle_select": false,
-        "handle_deselect": false,
-        "mapping_type": "focused"
-      },
-      {
-        "from_button_id": "button.menu_autocomplete",
-        "to_button_id": "button.chat_autocomplete",
-        "handle_select": true,
-        "handle_deselect": false,
-        "mapping_type": "global"
-      },
-      {
-        "from_button_id": "button.menu_autocomplete_back",
-        "to_button_id": "button.chat_autocomplete_back",
-        "handle_select": true,
-        "handle_deselect": false,
-        "mapping_type": "global"
-      },
-      {
-        "from_button_id": "button.menu_textedit_up",
-        "to_button_id": "button.chat_previous_message",
-        "handle_select": true,
-        "handle_deselect": false,
-        "mapping_type": "focused"
-      },
-      {
-        "from_button_id": "button.menu_textedit_down",
-        "to_button_id": "button.chat_next_message",
-        "handle_select": true,
-        "handle_deselect": false,
-        "mapping_type": "focused"
-      }
-    ]
+    "$place_holder_text": ""
   },
   "jc_keyboard_content": {
     "type": "panel",
