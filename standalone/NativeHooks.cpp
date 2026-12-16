@@ -13,6 +13,7 @@
 #include <windows.h>
 #include "Trace.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -176,6 +177,7 @@ struct ResolvedTargets {
     // ChatScreenController
     uintptr_t sendChatMessageFn          = 0;
     uintptr_t chatTickFn                 = 0;
+    uintptr_t chatUpdateTextFn           = 0;
     uintptr_t chatCancelVtbl             = 0;
     uintptr_t chatCancelInvoke           = 0;
     uintptr_t chatAutoCompleteInvoke     = 0;
@@ -346,6 +348,57 @@ bool resolveChatController(PeImage const& pe, ResolvedTargets& out) noexcept {
                 out.chatOnOpenFn = vtbl[6];
             }
         }
+        // Resolve the shared text-box sync helper called by both tick (mChatTextBoxNeedsUpdate)
+        // and _sendChatMessage (after clearing input): large non-CRT function in the call intersection.
+        auto collectCalls = [&](uintptr_t fn) {
+            std::vector<uintptr_t> targets;
+            uintptr_t const begin = findFuncStart(pe, fn);
+            if (!begin) return targets;
+            uint32_t rva = static_cast<uint32_t>(begin - pe.base);
+            auto const* table = reinterpret_cast<RUNTIME_FUNCTION const*>(pe.pdata.start);
+            size_t const count = pe.pdata.size / sizeof(RUNTIME_FUNCTION);
+            uintptr_t end = begin;
+            for (size_t i = 0; i < count; ++i) {
+                if (table[i].BeginAddress == rva) {
+                    end = pe.base + table[i].EndAddress;
+                    break;
+                }
+            }
+            if (!end || end <= begin || end - begin > 0x4000) return targets;
+            auto const* code = reinterpret_cast<uint8_t const*>(begin);
+            for (size_t i = 0; i + 5 <= end - begin; ++i) {
+                if (code[i] != 0xE8) continue;
+                int32_t disp = 0;
+                std::memcpy(&disp, code + i + 1, 4);
+                uintptr_t const target = begin + i + 5 + static_cast<intptr_t>(disp);
+                if (inSection(pe.text, target)) targets.push_back(target);
+            }
+            return targets;
+        };
+        auto const tickCalls = collectCalls(tickFn);
+        auto const sendCalls = collectCalls(sendChatFn);
+        uintptr_t sharedFn = 0;
+        for (uintptr_t target : tickCalls) {
+            if (std::find(sendCalls.begin(), sendCalls.end(), target) == sendCalls.end()) continue;
+            uintptr_t const fnBegin = findFuncStart(pe, target);
+            if (!fnBegin || fnBegin != target) continue;
+            uint32_t const rva = static_cast<uint32_t>(fnBegin - pe.base);
+            auto const* table = reinterpret_cast<RUNTIME_FUNCTION const*>(pe.pdata.start);
+            size_t const count = pe.pdata.size / sizeof(RUNTIME_FUNCTION);
+            size_t fnSize = 0;
+            for (size_t i = 0; i < count; ++i) {
+                if (table[i].BeginAddress != rva) continue;
+                fnSize = table[i].EndAddress - table[i].BeginAddress;
+                break;
+            }
+            if (fnSize < 0x180) continue;
+            if (sharedFn && sharedFn != target) {
+                sharedFn = 0;
+                break;
+            }
+            sharedFn = target;
+        }
+        if (sharedFn) out.chatUpdateTextFn = sharedFn;
     }
 
     return true;
@@ -456,6 +509,7 @@ DrawTextStrFn     gOrigDrawTextStr     = nullptr;
 
 thread_local bool                    tInOurDraw               = false;
 thread_local float                   tInputTextOriginX        = 2.0f;
+thread_local void const*             tChatScene               = nullptr;
 thread_local std::deque<std::string> tSyntaxPool;
 
 struct ButtonClosure {
@@ -468,15 +522,32 @@ ButtonClosureInvokeFn gOrigAutoComplete     = nullptr;
 
 uint32_t detourAutoComplete(ButtonClosure* closure, void* bag) {
     InFlightGuard guard;
-    // Let Bedrock's own Tab handler mutate mCurrentMessage (it cycles through all candidates),
-    // then request the UI text box sync on the next tick.
-    auto result = gOrigAutoComplete ? gOrigAutoComplete(closure, bag) : 0u;
-    if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire)
-        && closure && closure->controller && isReadable(closure->controller, 0xDB0)) {
-        auto* base = reinterpret_cast<uint8_t*>(closure->controller);
-        base[0xEAD] = 1; // mChatTextBoxNeedsUpdate
+    void* ctrl = closure ? closure->controller : nullptr;
+    std::string before;
+    if (ctrl && isReadable(ctrl, 0xDC0)) {
+        auto const* msg = reinterpret_cast<MsvcString const*>(reinterpret_cast<uint8_t const*>(ctrl) + 0xD60);
+        msg->readSafe(before);
     }
-    trace::record("ui.tab", result);
+    // Let Bedrock's own Tab handler mutate mCurrentMessage (it cycles through all candidates),
+    // then push the new text straight into the UI text box WITHOUT requesting an intellisense
+    // refresh, so Bedrock's tab-cycle state stays intact across repeated Tab presses.
+    auto result = gOrigAutoComplete ? gOrigAutoComplete(closure, bag) : 0u;
+    std::string after;
+    if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire)
+        && ctrl && isReadable(ctrl, 0xDC0)) {
+        auto const* base = reinterpret_cast<uint8_t const*>(ctrl);
+        auto const* msg = reinterpret_cast<MsvcString const*>(base + 0xD60);
+        if (msg->readSafe(after)) {
+            void* model = *reinterpret_cast<void* const*>(base + 0xD48);
+            if (gTargets.chatUpdateTextFn && model && isReadable(model, 0x60)) {
+                using UpdateTextBoxFn = void (*)(void*, void*);
+                reinterpret_cast<UpdateTextBoxFn>(gTargets.chatUpdateTextFn)(
+                    model, const_cast<uint8_t*>(base + 0xD60)
+                );
+            }
+        }
+    }
+    trace::record("ui.tab", result, static_cast<long long>(before.size()), static_cast<long long>(after.size()));
     return result;
 }
 
@@ -850,6 +921,7 @@ void renderChatOverlay(void* renderCtx) noexcept {
                     gHistory.clear();
                     gLastClosedScene.store(nullptr);
                     gLastOpenScene.store(nullptr);
+                    tChatScene = nullptr;
                     tLocalEchoEntries.clear();
                     clearPopup();
                     trace::record("world.reset");
@@ -887,10 +959,10 @@ void renderChatOverlay(void* renderCtx) noexcept {
             if (!gHistory.hasVisibleClosedMessages(now, gConfig)) return;
             void const* pinned = gLastClosedScene.load(std::memory_order_acquire);
             if (!pinned) {
-                void const* lastChat = gLastOpenScene.load(std::memory_order_acquire);
-                if (lastChat && curScene == lastChat) return;
+                if (tChatScene && curScene == tChatScene) return;
                 gLastClosedScene.store(curScene, std::memory_order_release);
                 pinned = curScene;
+                tChatScene = nullptr;
             }
             if (curScene != pinned) return;
             drawChatHistory(renderCtx, now, false);
@@ -986,6 +1058,9 @@ void detourDrawTextSv(
     if (!gOrigDrawTextSv) return;
     if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire) && !tInOurDraw && ctx
         && isChatInputRect(ctx, rect)) {
+        if (isReadable(ctx, 0x128)) {
+            tChatScene = *reinterpret_cast<void const* const*>(reinterpret_cast<uint8_t const*>(ctx) + 0x120);
+        }
         if (void* pixelFont = resolveChatFont(ctx)) {
             font = pixelFont;
         }
@@ -1034,6 +1109,9 @@ void detourDrawTextStr(
     if (!gOrigDrawTextStr) return;
     if (gActive.load(std::memory_order_acquire) && gChatOpen.load(std::memory_order_acquire) && !tInOurDraw && ctx
         && text && isChatInputRect(ctx, rect)) {
+        if (isReadable(ctx, 0x128)) {
+            tChatScene = *reinterpret_cast<void const* const*>(reinterpret_cast<uint8_t const*>(ctx) + 0x120);
+        }
         if (void* pixelFont = resolveChatFont(ctx)) {
             font = pixelFont;
         }
@@ -1182,7 +1260,8 @@ HookInstallReport installNativeHooks(javachat::ChatConfig const& cfg) noexcept {
        << ",ac=" << (acOk ? "ok" : "off")
        << ",chatState=" << (report.chatStateReady ? "ok" : "off")
        << ",addMsg=" << (report.addMessageReady ? "ok" : "off")
-       << ",render=" << (report.renderReady ? "ok" : "off") << ")";
+       << ",render=" << (report.renderReady ? "ok" : "off")
+       << ",box=" << (t.chatUpdateTextFn ? "ok" : "off") << ")";
     report.summary = ss.str();
     return report;
 }
