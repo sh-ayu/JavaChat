@@ -144,3 +144,28 @@ NODELETE を設定しているため更新後はゲームプロセスを再起�
   retry on device, real finger tap on the arrow while Gboard is visible, Japanese
   IME composition, multiplayer, LeviLauncher 1.7.8 (1.7.1 used; update prompt
   cancelled).
+
+
+## 2026-12-16 unsupported-profile rejection check
+
+- Editing metadata/profile.json over adb does not test this path: LeviLauncher
+  rewrites the file from its own stored profile on startup (versionName returned
+  to 1.26.71.1 immediately).
+- Tested instead with a temporary build whose supported() expects versionName
+  "0.0.0-test" (device profile stayed 1.26.71.1), then restored the clean lib.
+- Rejected as designed: logcat showed "JavaChat: Missing or unsupported profile;
+  disable JavaChat and restart" and "Preloader: Failed to enable C++ lifecycle
+  mod JavaChat", with no "HUD enabled". No hooks were installed and no JavaChat
+  HUD overlay rendered in game (message sent, chat closed, nothing drawn at
+  bottom-left).
+- Failure-mode detail: the bundled resource pack is managed by LeviLauncher and
+  is still applied when the mod rejects initialization (global_resource_packs.json
+  kept JavaChatHud [0,8,1]). The chat screen therefore still shows the JavaChat
+  input bar, and closed-state chat history is hidden because hud_screen.json
+  suppresses the vanilla HUD chat while the native overlay is absent. Recovery is
+  the same as documented: disable/uninstall JavaChat in LeviLauncher, which
+  removes the managed pack and restores the vanilla chat screen/UI (verified
+  earlier). NOTES line in 0.2.1 remains accurate that auto-recovery is not
+  guaranteed on init failure.
+- Clean 0.2.1 lib restored on device (SHA-256 fcd2cea9...42c43); device logs
+  "JavaChat: HUD enabled" again with profile 1.26.71.1 and pack [0,8,1].
