@@ -46,10 +46,42 @@ std::string chat(ChatConfig const& c) {
     out << std::fixed << std::setprecision(3) << std::boolalpha;
     out << R"({
  "namespace":"chat",
- "chat_screen":{"$screen_animations":[],"$background_animations":[],"$use_loading_bars":false},
+ "chat_screen":{
+    "$screen_content":"chat.jc_keyboard_content",
+    "$screen_animations":[],"$background_animations":[],"$use_loading_bars":false,
+    "variables":[{"requires":"$touch","$screen_content":"chat.chat_screen_content"}]
+ },
  "chat_background":{"alpha":0},
- "chat_screen_content/messages_panel":{"size":[)" << c.width << "," << c.openHeight << R"(],
-   "max_size":["95%","100% - 50px"],"offset":[)" << c.leftOffset << R"(,-27]},
+ "jc_input_bg":{
+   "type":"image","texture":"textures/ui/White","color":[0,0,0],
+   "size":["100%","100%"],"alpha":)" << c.backgroundOpacity << R"(
+ },
+ "jc_keyboard_content":{
+   "type":"panel","size":["100%","100%"],
+   "controls":[
+     {"messages_panel@chat.messages_scrolling_panel":{
+       "size":[)" << c.width << "," << c.openHeight << R"(],
+       "max_size":["95%","100% - 24px"],"offset":[)" << c.leftOffset << R"(,-18]
+     }},
+     {"chat_bottom_panel":{
+       "type":"panel","layer":2,"anchor_from":"bottom_left","anchor_to":"bottom_left",
+       "offset":[2,-2],"size":["100% - 4px",12],"min_size":["100% - 4px",12],
+       "controls":[
+         {"text_box@chat.text_edit_box":{
+           "size":["100%","100%"],"$focus_override_left":"",
+           "$text_background_default":"chat.jc_input_bg","$text_background_hover":"chat.jc_input_bg",
+           "$text_edit_clipping_panel_size":["100% + 2px","100% + 4px"],
+           "$text_offset":[-1,0],"$text_edit_box_label_offset":[0,0],
+           "$shadow":true,"$text_alignment":"left","$place_holder_text":""
+         }}
+       ]
+     }},
+     {"new_messages_button@chat.new_messages_button":{"layer":3}},
+     {"autocomplete_commands_panel@chat.commands_panel":{"layer":4,"offset":[2,-16]}},
+     {"host_main_panel@host_options.host_panel":{"layer":5}},
+     {"popup_factory@chat_settings.popup_factory":{}}
+   ]
+ },
  "messages_text/text":{"shadow":)" << c.textShadow << R"(,"font_scale_factor":)" << c.fontScale
         << R"(,"line_padding":)" << c.lineSpacing << R"(},
  "messages_text":{"modifications":[{"array_name":"controls","operation":"insert_front","value":[

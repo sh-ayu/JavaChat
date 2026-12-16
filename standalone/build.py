@@ -67,6 +67,21 @@ int main() {
         assert log.read_text().startswith(expected),log.read_text()
         print("PASS",expected)
 
+    def verify_keyboard(ui):
+        screen = ui["chat_screen"]
+        assert screen["$screen_content"] == "chat.jc_keyboard_content"
+        assert screen["variables"][0]["$screen_content"] == "chat.chat_screen_content"
+        controls = {key: value for item in ui["jc_keyboard_content"]["controls"] for key,value in item.items()}
+        assert not any("chat_header" in key or "chat_top_panel" in key for key in controls)
+        bar = controls["chat_bottom_panel"]
+        assert bar["size"] == ["100% - 4px", 12] and bar["offset"] == [2,-2]
+        assert len(bar["controls"]) == 1
+        box = bar["controls"][0]["text_box@chat.text_edit_box"]
+        assert box["$text_background_default"] == box["$text_background_hover"] == "chat.jc_input_bg"
+        assert controls["autocomplete_commands_panel@chat.commands_panel"]["offset"][1] <= -14
+        assert controls["messages_panel@chat.messages_scrolling_panel"]["offset"][1] <= -14
+        return controls["messages_panel@chat.messages_scrolling_panel"]
+
     host("1,26,70,1")
     check("Unsupported")
     host("1,26,60,5")
@@ -82,12 +97,17 @@ int main() {
     assert read_ui("hud")["anim_chat_bg_wait"]["duration"]==9
     assert read_ui("chat")["chat_background"]["alpha"]==0
     assert json.loads((pack/"manifest.json").read_text())["modules"][0]["type"]=="resources"
-    host('1,26,70,3')
+    assert verify_keyboard(read_ui("chat"))["size"][0] == 320
+    host("1,26,70,3")
+    check("Ready")
+    assert verify_keyboard(read_ui("chat"))["size"][0] == 320
+    for name in ("hud","chat"):
+        shutil.copyfile(pack/f"ui/{name}_screen.json",out/f"{name}_screen.json")
     cfg.write_text('{"width": 275, "fadeDelaySec": 3.5, "fontScale": 100}')
     check("Ready")
     assert read_ui("hud")["anim_chat_txt_wait"]["duration"]==3.5
     assert read_ui("hud")["chat_grid_item/chat_background/chat_text"]["font_scale_factor"]==2
-    assert read_ui("chat")["chat_screen_content/messages_panel"]["size"][0]==275
+    assert verify_keyboard(read_ui("chat"))["size"][0]==275
     cfg.write_text('{')
     check("Invalid")
     assert read_ui("hud")["anim_chat_txt_wait"]["duration"]==3.5
@@ -100,7 +120,7 @@ int main() {
     assert (pack/"manifest.json").read_text()=="{}"
 
 manifest = dict(type="preload-native",name="JavaChatStandalone",entry=dll.name,
-                version="0.1.0",author="sh-ayu",minecraft_versions=["1.26.60.5","1.26.70.3"],
+                version="0.1.1",author="sh-ayu",minecraft_versions=["1.26.60.5","1.26.70.3"],
                 description="Java-style chat UI for isolated Windows instances. Activate JavaChat Standalone in Global Resources.")
 archive = dll.with_suffix(".mcmod")
 with ZipFile(archive,"w",ZIP_DEFLATED) as z:
