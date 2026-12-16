@@ -444,7 +444,20 @@ std::atomic<void*>       gActiveChatCtrl{nullptr};
 std::atomic<uint32_t>    gInFlight{0};
 std::atomic<void const*> gLastClosedScene{nullptr};
 std::atomic<void const*> gLastOpenScene{nullptr};
+PeSection                gTextSection{};
 bool                     gMhInitialized = false;
+
+bool isNamedScene(void const* scene, std::string_view name) noexcept {
+    if (!scene || !gTextSection.start || !isReadable(scene, sizeof(void*))) return false;
+    void const* vtbl = *reinterpret_cast<void const* const*>(scene);
+    if (!vtbl || !isReadable(vtbl, 0x1C8)) return false;
+    using EqualsSceneNameFn = bool (*)(void const*, void const*);
+    auto fn = *reinterpret_cast<EqualsSceneNameFn const*>(reinterpret_cast<uint8_t const*>(vtbl) + 0x1C0);
+    if (!fn || !inSection(gTextSection, reinterpret_cast<uintptr_t>(fn))) return false;
+    struct RawStringView { char const* data; size_t size; };
+    RawStringView sv{name.data(), name.size()};
+    return fn(scene, &sv);
+}
 
 struct InFlightGuard {
     InFlightGuard() noexcept { gInFlight.fetch_add(1, std::memory_order_acquire); }
@@ -612,6 +625,7 @@ void detourSendChatMessage(void* self) {
     // Switch back to HUD rendering immediately without resetting gLastClosedScene,
     // so the pinned hud_screen renders the new message on the very next frame.
     trace::open = false;
+    tChatScene = nullptr;
     gChatOpen.store(false, std::memory_order_release);
     if (gActiveChatCtrl.load(std::memory_order_acquire) == self) {
         gActiveChatCtrl.store(nullptr, std::memory_order_release);
@@ -658,6 +672,7 @@ void detourChatOnOpen(void* self) {
     trace::record("open",gChatOpen.load());
     if (gActive.load(std::memory_order_acquire)) {
         gLastOpenScene.store(nullptr, std::memory_order_release);
+        tChatScene = nullptr;
         gActiveChatCtrl.store(self, std::memory_order_release);
         trace::open = true;
         gChatOpen.store(true, std::memory_order_release);
@@ -672,6 +687,7 @@ void* detourChatDtor(void* self, unsigned int flags) {
     trace::record("destroy",gChatOpen.load());
     if (gActive.load(std::memory_order_acquire)) {
         trace::open = false;
+        tChatScene = nullptr;
         gChatOpen.store(false, std::memory_order_release);
         if (gActiveChatCtrl.load(std::memory_order_acquire) == self) {
             gActiveChatCtrl.store(nullptr, std::memory_order_release);
@@ -851,6 +867,29 @@ void refreshPopup() noexcept {
         popup.input = std::move(input);
         popup.raw   = std::move(raw);
         popup.state.syncFromBedrock(popup.input, popup.raw, pending);
+        // Follow the token currently present in the input (e.g. after Bedrock's native Tab cycling)
+        // so the popup highlight tracks the selected candidate instead of staying at row 0.
+        auto const& items = popup.state.items();
+        if (!items.empty()) {
+            size_t start = 0;
+            size_t pos = popup.input.find_last_of(' ');
+            if (pos != std::string::npos) start = pos + 1;
+            else if (!popup.input.empty() && popup.input[0] == '/') start = 1;
+            std::string_view token(popup.input.data() + start, popup.input.size() - start);
+            if (!token.empty()) {
+                for (size_t i = 0; i < items.size(); ++i) {
+                    if (items[i].size() != token.size()) continue;
+                    bool same = true;
+                    for (size_t k = 0; k < token.size(); ++k) {
+                        char a = items[i][k], b = token[k];
+                        if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+                        if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+                        if (a != b) { same = false; break; }
+                    }
+                    if (same) { popup.state.setSelectedIndex(static_cast<int>(i)); break; }
+                }
+            }
+        }
     } catch (...) {
         clearPopup();
     }
@@ -956,27 +995,15 @@ void renderChatOverlay(void* renderCtx) noexcept {
 
         if (!chatOpen) {
             clearPopup();
+            if (!isNamedScene(curScene, "hud_screen")) return;
             if (!gHistory.hasVisibleClosedMessages(now, gConfig)) return;
-            void const* pinned = gLastClosedScene.load(std::memory_order_acquire);
-            if (!pinned) {
-                if (tChatScene && curScene == tChatScene) return;
-                gLastClosedScene.store(curScene, std::memory_order_release);
-                pinned = curScene;
-                tChatScene = nullptr;
-            }
-            if (curScene != pinned) return;
             drawChatHistory(renderCtx, now, false);
             return;
         }
 
-        void const* hudScene = gLastClosedScene.load(std::memory_order_acquire);
-        if (hudScene && curScene == hudScene) return;
-        void const* pinnedOpen = gLastOpenScene.load(std::memory_order_acquire);
-        if (!pinnedOpen) {
-            gLastOpenScene.store(curScene, std::memory_order_release);
-            pinnedOpen = curScene;
-        }
-        if (curScene != pinnedOpen) return;
+        bool const isChatScene = isNamedScene(curScene, "chat_screen")
+                              || (tChatScene && curScene == tChatScene);
+        if (!isChatScene) return;
 
         refreshPopup();
 
@@ -1043,6 +1070,73 @@ void renderPopup(void* ctx) noexcept {
     } catch (...) { trace::record("popup.error"); }
 }
 
+void traceCaret(CaretMeasureData const& original, int mapped, bool shouldRender) noexcept {
+    if (!trace::enabled) return;
+    static thread_local int lastOrig = -9999;
+    static thread_local int lastMapped = -9999;
+    if (original.position != lastOrig || mapped != lastMapped) {
+        lastOrig = original.position;
+        lastMapped = mapped;
+        trace::record("caret", original.position, mapped, shouldRender ? 1 : 0);
+    }
+}
+
+std::string_view utf8Prefix(std::string_view text, int codePoints) noexcept {
+    if (codePoints <= 0 || text.empty()) return {};
+    size_t i = 0;
+    int    count = 0;
+    while (i < text.size() && count < codePoints) {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        size_t len = 1;
+        if ((c & 0xF8) == 0xF0) len = 4;
+        else if ((c & 0xF0) == 0xE0) len = 3;
+        else if ((c & 0xE0) == 0xC0) len = 2;
+        if (i + len > text.size()) len = 1;
+        i += len;
+        ++count;
+    }
+    return text.substr(0, i);
+}
+
+int measureFontLineLength(void* font, std::string_view text, float fontSize) noexcept {
+    if (!font || text.empty() || !isReadable(font, sizeof(void*))) return 0;
+    void const* vtbl = *reinterpret_cast<void const* const*>(font);
+    if (!vtbl || !isReadable(vtbl, 0x38)) return 0;
+    // Font::getLineLength(std::string_view, float, bool) is virtual slot 6 (+0x30).
+    using GetLineLengthFn = int (*)(void*, std::string_view, float, bool);
+    auto fn = *reinterpret_cast<GetLineLengthFn const*>(reinterpret_cast<uint8_t const*>(vtbl) + 0x30);
+    if (!fn || (gTextSection.start && !inSection(gTextSection, reinterpret_cast<uintptr_t>(fn)))) return 0;
+    int const width = fn(font, text, fontSize, false);
+    if (width < 0 || width > 100000) return 0;
+    return width;
+}
+
+void queueCustomCaret(
+    void*                   ctx,
+    void*                   font,
+    RectangleArea const&    rect,
+    std::string_view        plain,
+    TextMeasureData const&  textData,
+    CaretMeasureData const& caretData,
+    uint32_t                alignment
+) noexcept {
+    if (!ctx || !font || caretData.position < 0) return;
+    std::string_view const prefix = utf8Prefix(plain, caretData.position);
+    int width = measureFontLineLength(font, prefix, textData.fontScale);
+    if (prefix.empty()) width = 0;
+    else if (width <= 0) {
+        width = static_cast<int>(javachat::estimateTextWidth(prefix, textData.fontScale));
+    }
+    RectangleArea caretRect = rect;
+    caretRect.x0 += static_cast<float>(width);
+    if (caretRect.x0 >= caretRect.x1 - 1.0f) return;
+    TextMeasureData td = textData;
+    td.showColorSymbol = false;
+    Color const caretColor{0.88f, 0.88f, 0.88f, 1.0f};
+    CaretMeasureData const noCaret{0, false};
+    gOrigDrawTextSv(ctx, font, caretRect, std::string_view("_"), caretColor, 1.0f, alignment, td, noCaret);
+}
+
 void detourDrawTextSv(
     void*                   ctx,
     void*                   font,
@@ -1075,6 +1169,9 @@ void detourDrawTextSv(
                 }
             }
         }
+        CaretMeasureData noCaret = caretData;
+        noCaret.position = -1;
+        noCaret.shouldRender = false;
         if (!text.empty() && text.front() == '/') {
             try {
                 std::string colored = javachat::formatJavaCommandSyntax(text, {}, true, true);
@@ -1083,13 +1180,18 @@ void detourDrawTextSv(
                     tSyntaxPool.push_back(std::move(colored));
                     TextMeasureData td = textData;
                     td.showColorSymbol = false;
+                    traceCaret(caretData, caretData.position, caretData.shouldRender);
                     gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment,
-                                    td, caretData);
+                                    td, noCaret);
+                    queueCustomCaret(ctx, font, rect, text, textData, caretData, alignment);
                     return;
                 }
             } catch (...) {
             }
         }
+        gOrigDrawTextSv(ctx, font, rect, text, color, alpha, alignment, textData, noCaret);
+        queueCustomCaret(ctx, font, rect, text, textData, caretData, alignment);
+        return;
     }
     gOrigDrawTextSv(ctx, font, rect, text, color, alpha, alignment, textData, caretData);
 }
@@ -1118,20 +1220,31 @@ void detourDrawTextStr(
         std::string plain;
         bool const readable = text->readSafe(plain);
         if (readable && !plain.empty()) tInputTextOriginX = rect.x0;
-        if (gOrigDrawTextSv && readable && !plain.empty() && plain.front() == '/') {
-            try {
-                std::string colored = javachat::formatJavaCommandSyntax(plain, {}, true, true);
-                if (!colored.empty()) {
-                    if (tSyntaxPool.size() > 64) tSyntaxPool.clear();
-                    tSyntaxPool.push_back(std::move(colored));
-                    TextMeasureData td = textData;
-                    td.showColorSymbol = false;
-                    gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment,
-                                    td, caretData);
-                    return;
+        if (readable) {
+            std::string_view const plainView(plain);
+            CaretMeasureData noCaret = caretData;
+            noCaret.position = -1;
+            noCaret.shouldRender = false;
+            if (gOrigDrawTextSv && !plain.empty() && plain.front() == '/') {
+                try {
+                    std::string colored = javachat::formatJavaCommandSyntax(plain, {}, true, true);
+                    if (!colored.empty()) {
+                        if (tSyntaxPool.size() > 64) tSyntaxPool.clear();
+                        tSyntaxPool.push_back(std::move(colored));
+                        TextMeasureData td = textData;
+                        td.showColorSymbol = false;
+                        traceCaret(caretData, caretData.position, caretData.shouldRender);
+                        gOrigDrawTextSv(ctx, font, rect, std::string_view(tSyntaxPool.back()), color, alpha, alignment,
+                                        td, noCaret);
+                        queueCustomCaret(ctx, font, rect, plainView, textData, caretData, alignment);
+                        return;
+                    }
+                } catch (...) {
                 }
-            } catch (...) {
             }
+            gOrigDrawTextStr(ctx, font, rect, text, color, alpha, alignment, textData, noCaret);
+            queueCustomCaret(ctx, font, rect, plainView, textData, caretData, alignment);
+            return;
         }
     }
     gOrigDrawTextStr(ctx, font, rect, text, color, alpha, alignment, textData, caretData);
@@ -1166,6 +1279,7 @@ HookInstallReport installNativeHooks(javachat::ChatConfig const& cfg) noexcept {
         report.summary = "hooks=skipped(pe)";
         return report;
     }
+    gTextSection = pe.text;
 
     ResolvedTargets t{};
     bool const hasChat   = resolveChatController(pe, t);

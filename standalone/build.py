@@ -104,8 +104,10 @@ int main() {
         screen = ui["chat_screen"]
         assert screen["$screen_content"] == "chat.jc_keyboard_content"
         assert screen["variables"][0]["$screen_content"] == "chat.chat_screen_content"
-        box = ui["jc_text_edit_box@chat.text_edit_box"]
-        assert box["$font_type"] == "default"
+        box = ui["jc_text_edit_box@common.text_edit_box"]
+        assert "$font_type" not in box
+        assert box["$text_box_name"] == "#message_text_box"
+        assert box["always_listening"] is True
         assert box["$text_background_default"] == box["$text_background_hover"] == "chat.jc_input_bg"
         kb = ui["jc_keyboard_content"]
         kb_maps = {(m.get("from_button_id"), m.get("to_button_id")) for m in kb["button_mappings"]}
