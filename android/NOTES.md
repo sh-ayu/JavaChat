@@ -114,3 +114,12 @@ NormalTick / LevelDtor ‚Å‘ŞoŒã‚Ì•\¦‚ğ—}~B’Ç‰Á‚Ì’è‹`‚àã‹L BedrockTools —R—ˆ
 - Still unverified: real finger tap on the send arrow while Gboard is visible,
   Japanese IME input, autocomplete popup position above the new bar, multiplayer.
 - package.py now bundles every file under android/resource_pack/JavaChatHud.
+
+
+## 2026-12-16 close button (0.8.0)
+
+- The header is hidden, so there was no visible way to close the chat screen;
+  back only hid the IME or did not feel discoverable. Added a white x button at
+  the left of the input bar (textures/ui/jchat_close.png, pressed id
+  button.menu_exit). Verified on device: tapping x closes the chat screen both
+  with the keyboard hidden and with Gboard open.
