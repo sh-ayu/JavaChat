@@ -18,4 +18,13 @@ int main() {
     assert(!drainHooks(hooks,count,[&](Hook&){count = 1; return true;},2ms));
     count = 0;
     assert(drainHooks(hooks,count,[](Hook&){return false;}));
+    hooks[0].installed = hooks[1].installed = true;
+    int calls = 0;
+    assert(!drainHooks(hooks,count,[&](Hook&) {
+        ++calls;
+        std::this_thread::sleep_for(10ms);
+        return true;
+    }, 3ms));
+    assert(calls == 1 && !hooks[0].installed && hooks[1].installed);
+    assert(drainHooks(hooks,count,[](Hook&){return true;}));
 }

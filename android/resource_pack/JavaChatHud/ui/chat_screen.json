@@ -145,18 +145,18 @@
  },
  "chat_screen_content/chat_bottom_panel": {
   "type": "panel",
-  "anchor_from": "bottom_middle",
-  "anchor_to": "bottom_middle",
+  "anchor_from": "bottom_left",
+  "anchor_to": "bottom_left",
   "offset": [
-   0,
+   "10%",
    -6
   ],
   "size": [
-   "100% - 96px",
+   "62%",
    24
   ],
   "min_size": [
-   "100% - 96px",
+   0,
    24
   ],
   "controls": [
@@ -192,6 +192,163 @@
        }
       }
      ]
+    }
+   }
+  ]
+ },
+ "commands_panel": {
+  "offset": [
+   "10% + 34px",
+   -32
+  ],
+  "size": [
+   "52%",
+   "100% - 36px"
+  ],
+  "max_size": [
+   185,
+   140
+  ],
+  "clips_children": true
+ },
+ "auto_complete_panel_contents_with_item": {
+  "size": [
+   "100%",
+   14
+  ],
+  "clips_children": true,
+  "controls": [
+   {
+    "bg": {
+     "type": "image",
+     "texture": "textures/ui/White",
+     "color": [
+      0,
+      0,
+      0
+     ],
+     "alpha": 0.87,
+     "size": [
+      "100%",
+      "100%"
+     ],
+     "bindings": [
+      {
+       "binding_type": "collection",
+       "binding_name": "#auto_complete_text",
+       "binding_name_override": "#raw",
+       "binding_collection_name": "auto_complete"
+      },
+      {
+       "binding_type": "view",
+       "source_property_name": "(not ((#raw - ' ') = ''))",
+       "target_property_name": "#visible"
+      }
+     ]
+    }
+   },
+   {
+    "word@chat.jchat_word": {}
+   },
+   {
+    "autocomplete_button@common.button": {
+     "$pressed_button_name": "button.click_autocomplete",
+     "tts_inherit_siblings": true,
+     "size": [
+      "100%",
+      "100%"
+     ],
+     "controls": [
+      {
+       "default": {
+        "type": "panel"
+       }
+      },
+      {
+       "hover@chat.jchat_selected": {}
+      },
+      {
+       "pressed@chat.jchat_selected": {}
+      }
+     ],
+     "bindings": [
+      {
+       "binding_type": "collection",
+       "binding_name": "#is_autocomplete_suggestion",
+       "binding_name_override": "#visible",
+       "binding_collection_name": "auto_complete"
+      },
+      {
+       "binding_type": "collection_details",
+       "binding_collection_name": "auto_complete"
+      }
+     ],
+     "layer": 4
+    }
+   }
+  ]
+ },
+ "jchat_word": {
+  "type": "label",
+  "anchor_from": "left_middle",
+  "anchor_to": "left_middle",
+  "offset": [
+   3,
+   0
+  ],
+  "text": "#text",
+  "color": [
+   0.67,
+   0.67,
+   0.67
+  ],
+  "localize": false,
+  "enable_profanity_filter": true,
+  "bindings": [
+   {
+    "binding_type": "collection",
+    "binding_name": "#auto_complete_text",
+    "binding_name_override": "#raw",
+    "binding_collection_name": "auto_complete"
+   },
+   {
+    "binding_type": "view",
+    "source_property_name": "(#raw)",
+    "target_property_name": "#text"
+   }
+  ]
+ },
+ "jchat_selected": {
+  "type": "panel",
+  "size": [
+   "100%",
+   "100%"
+  ],
+  "controls": [
+   {
+    "bg": {
+     "type": "image",
+     "texture": "textures/ui/White",
+     "color": [
+      0,
+      0,
+      0
+     ],
+     "alpha": 1,
+     "size": [
+      "100%",
+      "100%"
+     ]
+    }
+   },
+   {
+    "word@chat.jchat_word": {
+     "color": [
+      1,
+      1,
+      0.33
+     ],
+     "layer": 1
     }
    }
   ]

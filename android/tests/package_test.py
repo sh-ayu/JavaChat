@@ -5,6 +5,8 @@ release = root/"build/android/arm64-v8a/release"
 with tempfile.TemporaryDirectory() as folder:
     base = Path(folder)
     work = base/"android"
+    (work/"src").mkdir(parents=True)
+    shutil.copy(root/"src/Target.hpp",work/"src")
     shutil.copytree(root/"scripts",work/"scripts")
     shutil.copytree(root/"resource_pack",work/"resource_pack")
     shutil.copy(root/"THIRD_PARTY_NOTICES.md",work)
@@ -19,6 +21,11 @@ with tempfile.TemporaryDirectory() as folder:
     with zipfile.ZipFile(work/"JavaChat.mcmod") as z:
         assert z.read(lib.name) == lib.read_bytes()
         assert json.loads(z.read("manifest.json"))["minecraft_versions"] == ["1.26.71.1"]
+    target = work/"src/Target.hpp"
+    original = target.read_bytes()
+    target.write_bytes(original.replace(b"1.26.71.1", b"0.0.0.0"))
+    assert b"Minecraft version mismatch" in run().stderr
+    target.write_bytes(original)
     pack = work/"resource_pack/JavaChatHud"
     for file in list(pack.rglob("*")):
         if file.is_file():

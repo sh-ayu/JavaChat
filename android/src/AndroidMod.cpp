@@ -2,6 +2,9 @@
 // (MIT, Copyright (c) 2026 RadiantByte). See THIRD_PARTY_NOTICES.md.
 #include "Signatures.hpp"
 #include "Drain.hpp"
+#include "Target.hpp"
+#include "HudLifecycle.hpp"
+#include "WorldQueue.hpp"
 #include <nlohmann/json.hpp>
 #include <cmath>
 #include "core/ChatHistory.h"
@@ -33,9 +36,8 @@ struct Guard {
     Guard() { ++inFlight; }
     ~Guard() { --inFlight; }
 };
-std::mutex queueLock;
-struct Pending { std::string text; double time; int type; };
-std::deque<Pending> pending;
+WorldQueue worlds;
+std::uint64_t historyWorld{}; // guarded by historyLock
 ChatHistory history;
 ChatConfig config{};
 std::mutex historyLock;
@@ -53,7 +55,7 @@ bool supported(pl::mod::ModContext& ctx) {
     if (!file) return false;
     auto profile = nlohmann::json::parse(file, nullptr, false);
     return profile.is_object() && profile.contains("versionName") &&
-           profile["versionName"] == "1.26.71.1";
+           profile["versionName"] == MinecraftVersion;
 }
 double seconds() {
     using namespace std::chrono;
@@ -64,29 +66,27 @@ double seconds() {
 // thread so the level destructor never mutates the layout while drawing.
 void (*tickOriginal)(void*){};
 void (*levelOriginal)(void*){};
-std::atomic_bool playing{}, resetHistory{};
 void tick(void* player) {
     Guard guard;
-    if (active && player) playing = true;
+    if (active && player) worlds.enter();
     tickOriginal(player);
 }
 void leave(void* level) {
     Guard guard;
-    if (active) { playing = false; resetHistory = true; }
+    if (active) worlds.leave();
     levelOriginal(level);
 }
 
 void add(void* gui, void* message, int filter) {
     Guard guard;
-    if (active && playing && message && reinterpret_cast<uintptr_t>(message) % alignof(std::string) == 0) {
+    auto const world = worlds.current();
+    if (active && (world & 1) && message && reinterpret_cast<uintptr_t>(message) % alignof(std::string) == 0) {
         auto bytes = static_cast<unsigned char const*>(message);
         auto type = *reinterpret_cast<int const*>(bytes);
         if (type >= 1 && type <= 8 && bytes[filteredPresent] <= 1) {
             auto const& text = *reinterpret_cast<std::string const*>(bytes + (bytes[filteredPresent] ? filteredOffset : fullOffset));
             if (!text.empty() && text.size() <= 4096) {
-                std::lock_guard lock(queueLock);
-                if (pending.size() == 100) pending.pop_front();
-                pending.push_back({text,seconds(),type});
+                worlds.push(world, {text,seconds(),type});
             }
         }
     }
@@ -100,16 +100,11 @@ void* screen(void* a,void* b,void* c,void* d,void* e,void* f,void* g,void* h) {
     return (opening ? openOriginal : closeOriginal)(a,b,c,d,e,f,g,h);
 }
 
-void render(void* ctx) {
-    {
-        std::unique_lock lock(queueLock);
-        if (!pending.empty()) {
-            std::deque<Pending> batch;
-            batch.swap(pending);
-            lock.unlock();
-            for (auto const& p : batch) history.pushMessage(p.text,p.time,config,p.type);
-        }
-    }
+void render(void* ctx, std::uint64_t world) {
+    static std::deque<Pending> batch; // reused under historyLock
+    if (!worlds.take(world, batch)) return;
+    for (auto const& p : batch) history.pushMessage(p.text,p.time,config,p.type);
+    batch.clear();
     auto now = seconds();
     if (!history.hasVisibleClosedMessages(now,config)) return;
     auto clip = reinterpret_cast<Area(*)(void*)>(resolve(Id::MinecraftUIRenderContextGetFullClippingRectangle))(ctx);
@@ -123,6 +118,7 @@ void render(void* ctx) {
         resolve(Id::MinecraftUIRenderContextFlushText));
     auto view = history.buildView(w,h,false,now,config,
         [&](std::string_view s){return estimateTextWidth(s,config.fontScale);});
+    if (world != worlds.current()) return;
     for (auto const& line : view.lines) {
         auto r = line.rect;
         Area box{r.x0+clip.left,r.x1+clip.left,r.y0+clip.top,r.y1+clip.top};
@@ -138,12 +134,12 @@ void finish(void* ctx) {
     Guard guard;
     std::unique_lock renderLock(historyLock, std::try_to_lock);
     if (renderLock && active && ctx) {
-        if (resetHistory.exchange(false)) {
+        auto const world = worlds.current();
+        if (historyWorld != world) {
             history.clear();
-            std::lock_guard lock(queueLock);
-            pending.clear();
+            historyWorld = world;
         }
-        if (playing && !typing) render(ctx);
+        if ((world & 1) && !typing) render(ctx, world);
     }
     if (renderLock) renderLock.unlock();
     finishOriginal(ctx);
@@ -162,7 +158,9 @@ Hook hooks[]{
     binding(Id::MinecraftUIRenderContextFinish,finish,finishOriginal)
 };
 
+HudLifecycle hud;
 bool stopImpl() {
+    hud.reset();
     active = false;
     if (!drainHooks(hooks,inFlight,[](Hook& hook) {
         if (pl::memory::unhook(reinterpret_cast<void*>(resolve(hook.id)),hook.callback)) return true;
@@ -172,10 +170,9 @@ bool stopImpl() {
         __android_log_print(ANDROID_LOG_ERROR,"JavaChat","Shutdown incomplete; refusing unload");
         return false;
     }
-    std::scoped_lock lock(historyLock,queueLock);
+    std::lock_guard lock(historyLock);
     history.clear();
-    pending.clear();
-    playing = resetHistory = false;
+    worlds.leave();
     typing = false;
     return true;
 }
@@ -186,13 +183,7 @@ bool stop() {
 } // namespace
 
 class Mod {
-public:
-    static Mod& instance() { static Mod m; return m; }
-    bool load(pl::mod::ModContext&) { return true; }
-    bool enable(pl::mod::ModContext& ctx) {
-        Operation op;
-        if (!op.acquired) return false;
-        if (active) return true;
+    static bool prepare(pl::mod::ModContext& ctx) {
         if (!stopImpl()) return false;
         if (!supported(ctx)) {
             __android_log_print(ANDROID_LOG_ERROR,"JavaChat","Missing or unsupported profile; disable JavaChat and restart");
@@ -220,9 +211,20 @@ public:
             }
             h.installed = true;
         }
-        active = true;
-        __android_log_print(ANDROID_LOG_INFO,"JavaChat","HUD enabled");
         return true;
+    }
+public:
+    static Mod& instance() { static Mod m; return m; }
+    bool load(pl::mod::ModContext& ctx) {
+        Operation op;
+        return op.acquired && hud.load([&] { return prepare(ctx); });
+    }
+    bool enable(pl::mod::ModContext& ctx) {
+        Operation op;
+        return op.acquired && hud.enable([&] { return prepare(ctx); }, [] {
+            active = true;
+            __android_log_print(ANDROID_LOG_INFO,"JavaChat","HUD enabled");
+        });
     }
     bool disable(pl::mod::ModContext&) { return stop(); }
     bool unload(pl::mod::ModContext&) { return stop(); }

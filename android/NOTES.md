@@ -169,3 +169,15 @@ NODELETE を設定しているため更新後はゲームプロセスを再起�
   guaranteed on init failure.
 - Clean 0.2.1 lib restored on device (SHA-256 fcd2cea9...42c43); device logs
   "JavaChat: HUD enabled" again with profile 1.26.71.1 and pack [0,8,1].
+
+## 2026-12-17 Android 0.2.2 (local, not released)
+
+- LeviLauncher Android v1.7.1 calls ModNativeLoader before BundledResourcePackInstaller.sync, then MinecraftActivity enables mods. Profile/config validation, resolution and hook installation now run in load. A failed load excludes the mod from loadedModIds. The callbacks remain passive until enable. This requires normal launcher sync and does not remove a separately installed manual pack. Disable the mod, remove any manual JavaChat pack and restart if necessary.
+- WorldQueue invalidates prior producers at world exit. Only the UI history is cleared on the first draw of the next world.
+- Target.hpp supplies the supported version to the native code and packager. The packager checks the binary for the version before writing the archive.
+- The 500 ms deadline includes detach attempts. A synchronous unhook already in progress cannot be interrupted. On timeout retain installed flags for a later stop.
+- ARM64 release build, 458 core tests, host lifecycle/world/drain tests and package tests passed. mcmod SHA-256 920e2b375bbd3b58f311de08993c22609358dbbb9a2bf7019e4fe64094f9013c.
+- No online adb device. Pending on 1.26.71.1: upgrade 0.2.1 via launcher, verify HUD once, restart with enabled=false in config and verify vanilla chat returns, restore config, switch worlds and verify first message. Earlier device results apply only to older versions.
+
+## 2026-12-20 Android UI 0.8.5 / mod 0.2.2
+Device 1.26.71.1 updated via adb, backed up in mod-backups. SO 85d666d0, chat JSON 16cb5698, HUD enabled 10:54:30. Input width 62%, /g shows gamerule and msg without descriptions. ADB tap did not insert candidate. No release.

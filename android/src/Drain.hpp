@@ -15,13 +15,14 @@ bool drainHooks(Hooks& hooks, Counter& count, Detach detach,
             if (steady_clock::now() >= deadline) return false;
             std::this_thread::sleep_for(milliseconds(1));
         }
-        return true;
+        return steady_clock::now() < deadline;
     };
     if (!drained()) return false;
     for (int attempt = 0; attempt < 2; ++attempt) {
         bool ok = true;
         for (auto& hook : hooks) {
             if (!hook.installed) continue;
+            if (steady_clock::now() >= deadline) return false;
             if (detach(hook)) hook.installed = false;
             else ok = false;
         }
