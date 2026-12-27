@@ -12,7 +12,7 @@ target = (root / "src/Target.hpp").read_text(encoding="utf-8")
 [version] = re.findall(r'MinecraftVersion\[\] = "([0-9]+(?:\.[0-9]+){3})";', target)
 manifest = dict(type="preload-native", name="JavaChat", author="sh-ayu",
                 description="Java-style chat HUD and input bar. Bundles its UI resource pack.",
-                version="0.2.2", minecraft_versions=[version], entry=lib.name,
+                version="1.0.0", minecraft_versions=[version], entry=lib.name,
                 icon="icon.png", overwrite_files=["icon.png", "THIRD_PARTY_NOTICES.md"],
                 overwrite_folders=["resources/minecraft_resource_packs/JavaChatHud"])
 
@@ -48,29 +48,6 @@ for key, data in ui.items():
         raise ValueError(key)
     if key.endswith(".json"):
         json.loads(data)
-# The game exposes "command - description" as one collection value.
-# JSON UI has prefix formatting but no split. Match the first separator,
-# retaining the original label for arguments and longer server commands.
-chat = json.loads(ui["ui/chat_screen.json"])
-word = chat["jchat_word"]
-word["bindings"][1]["source_property_name"] = "$token"
-word["bindings"].append(dict(binding_type="view", source_property_name="$show", target_property_name="#visible"))
-def plain(n):
-    prefix = f"('%.{n}s' * #raw)"
-    return f"(({prefix} - ' - ') = {prefix})"
-for parent in ("auto_complete_panel_contents_with_item", "jchat_selected"):
-    controls = chat[parent]["controls"]
-    style = controls[1]["word@chat.jchat_word"]
-    labels = [{f"word{n}@chat.jchat_word": {**style, "$token": f"('%.{n}s' * #raw)",
-               "$show": f"({plain(n+1)} and (not {plain(n+2)}))"}} for n in range(1, 25)]
-    labels.append({"other@chat.jchat_word": {**style, "$token": "(#raw)", "$show": plain(26)}})
-    clean = "(#raw" + "".join(" - '\u00a7" + code + "'" for code in "r7faeb6c8") + ")"
-    for label in labels:
-        props = next(iter(label.values()))
-        for key in ("$token", "$show"):
-            props[key] = props[key].replace("#raw", clean)
-    controls[1:2] = labels
-ui["ui/chat_screen.json"] = json.dumps(chat).encode()
 prefix = manifest["overwrite_folders"][0] + "/"
 pack_entries = {prefix + k: v for k,v in ui.items()}
 mod_entries = {"manifest.json": json.dumps(manifest).encode(), lib.name: elf,

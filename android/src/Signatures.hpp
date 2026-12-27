@@ -12,14 +12,20 @@ namespace javachat::android {
 enum class SignatureId : std::uint16_t {
     NormalTick,
     LevelDtor,
-    ChatScreenDtor,
-    ChatScreenOpen,
+    ScreenViewRender,
+    ClientInstanceGetGuiScale,
     MinecraftUIRenderContextDrawDebugText,
     GuiDataAddMessage,
     MinecraftUIRenderContextFlushText,
     MinecraftUIRenderContextFillRectangle,
     MinecraftUIRenderContextGetFullClippingRectangle,
     MinecraftUIRenderContextFinish,
+    HudAddChatItem,
+    ComposeFullStack,
+    PackInstanceGetId,
+    ChatSend,
+    ChatChoice,
+    ChatRefresh,
     Count
 };
 

@@ -45,8 +45,8 @@
  "jchat_send_image": {
   "type": "image",
   "size": [
-   16,
-   16
+   10,
+   10
   ],
   "texture": "textures/ui/jchat_send",
   "color": [
@@ -59,8 +59,8 @@
  "jchat_close_image": {
   "type": "image",
   "size": [
-   14,
-   14
+   9,
+   9
   ],
   "texture": "textures/ui/jchat_close",
   "color": [
@@ -72,8 +72,8 @@
  },
  "jchat_close_button@chat.small_button": {
   "size": [
-   28,
-   24
+   26,
+   16
   ],
   "$button_content": "chat.jchat_close_image",
   "$pressed_button_name": "button.menu_exit",
@@ -91,8 +91,8 @@
  },
  "jchat_send_button@chat.small_button": {
   "size": [
-   28,
-   24
+   26,
+   16
   ],
   "$button_content": "chat.jchat_send_image",
   "$pressed_button_name": "button.send",
@@ -118,19 +118,19 @@
  },
  "jchat_text_edit_box@chat.text_edit_box": {
   "size": [
-   "fill",
-   24
+   "100% - 82px",
+   48
   ],
   "$focus_override_left": "",
   "$text_background_default": "chat.jchat_input_bg_clear",
   "$text_background_hover": "chat.jchat_input_bg_clear",
   "$text_edit_clipping_panel_size": [
    "100% + 2px",
-   24
+   16
   ],
   "$text_offset": [
-   6,
-   0
+   4,
+   16
   ],
   "$text_edit_box_label_offset": [
    0,
@@ -148,73 +148,128 @@
   "anchor_from": "bottom_left",
   "anchor_to": "bottom_left",
   "offset": [
-   "10%",
-   -6
+   0,
+   0
   ],
   "size": [
-   "62%",
-   24
+   "100%",
+   16
   ],
   "min_size": [
    0,
-   24
+   16
   ],
   "controls": [
    {
     "background@chat.jchat_input_bg": {}
    },
    {
-    "row": {
-     "type": "stack_panel",
-     "orientation": "horizontal",
-     "size": [
-      "100%",
-      24
+    "text_box@chat.jchat_text_edit_box": {
+     "anchor_from": "bottom_left",
+     "anchor_to": "bottom_left",
+     "layer": 1
+    }
+   },
+   {
+    "close_button@chat.jchat_close_button": {
+     "anchor_from": "right_middle",
+     "anchor_to": "right_middle",
+     "offset": [
+      -56,
+      0
      ],
-     "layer": 1,
-     "controls": [
-      {
-       "close_button@chat.jchat_close_button": {}
-      },
-      {
-       "text_box@chat.jchat_text_edit_box": {}
-      },
-      {
-       "send_button@chat.jchat_send_button": {}
-      },
-      {
-       "spacer": {
-        "type": "panel",
-        "size": [
-         4,
-         24
-        ]
-       }
-      }
-     ]
+     "layer": 1
+    }
+   },
+   {
+    "send_button@chat.jchat_send_button": {
+     "anchor_from": "right_middle",
+     "anchor_to": "right_middle",
+     "offset": [
+      -30,
+      0
+     ],
+     "layer": 1
     }
    }
-  ]
+  ],
+  "layer": 2
  },
  "commands_panel": {
   "offset": [
-   "10% + 34px",
-   -32
+   0,
+   -16
   ],
   "size": [
-   "52%",
-   "100% - 36px"
+   "100%",
+   "100% - 20px"
   ],
   "max_size": [
-   185,
-   140
+   "100%",
+   128
   ],
   "clips_children": true
+ },
+ "jchat_word": {
+  "type": "label",
+  "anchor_from": "left_middle",
+  "anchor_to": "left_middle",
+  "offset": [
+   5,
+   0
+  ],
+  "text": "#text",
+  "color": [
+   0.9,
+   0.9,
+   0.9
+  ],
+  "localize": false,
+  "enable_profanity_filter": true,
+  "bindings": [
+   {
+    "binding_type": "collection",
+    "binding_name": "#auto_complete_text",
+    "binding_name_override": "#raw",
+    "binding_collection_name": "auto_complete"
+   },
+   {
+    "binding_type": "view",
+    "source_property_name": "(#raw - '§r' - '§7' - '§f' - '§a' - '§e' - '§b' - '§6' - '§c' - '§8')",
+    "target_property_name": "#text"
+   }
+  ],
+  "layer": 1,
+  "size": [
+   "default",
+   "default"
+  ]
+ },
+ "jchat_selected": {
+  "type": "image",
+  "texture": "textures/ui/White",
+  "color": [
+   1,
+   1,
+   0.33
+  ],
+  "alpha": 0.25,
+  "size": [
+   "100%",
+   "100%"
+  ]
+ },
+ "chat_screen_content/messages_panel": {
+  "visible": false
+ },
+ "chat_screen_content/new_messages_button": {
+  "ignored": true,
+  "visible": false
  },
  "auto_complete_panel_contents_with_item": {
   "size": [
    "100%",
-   14
+   16
   ],
   "clips_children": true,
   "controls": [
@@ -227,9 +282,9 @@
       0,
       0
      ],
-     "alpha": 0.87,
+     "alpha": 1.0,
      "size": [
-      "100%",
+      "100%c + 10px",
       "100%"
      ],
      "bindings": [
@@ -244,11 +299,15 @@
        "source_property_name": "(not ((#raw - ' ') = ''))",
        "target_property_name": "#visible"
       }
+     ],
+     "anchor_from": "left_middle",
+     "anchor_to": "left_middle",
+     "controls": [
+      {
+       "word@chat.jchat_word": {}
+      }
      ]
     }
-   },
-   {
-    "word@chat.jchat_word": {}
    },
    {
     "autocomplete_button@common.button": {
@@ -274,81 +333,35 @@
      "bindings": [
       {
        "binding_type": "collection",
-       "binding_name": "#is_autocomplete_suggestion",
-       "binding_name_override": "#visible",
+       "binding_name": "#auto_complete_text",
+       "binding_name_override": "#raw",
        "binding_collection_name": "auto_complete"
+      },
+      {
+       "binding_type": "view",
+       "source_property_name": "(not ((#raw - ' ') = ''))",
+       "target_property_name": "#visible"
       },
       {
        "binding_type": "collection_details",
        "binding_collection_name": "auto_complete"
       }
      ],
-     "layer": 4
-    }
-   }
-  ]
- },
- "jchat_word": {
-  "type": "label",
-  "anchor_from": "left_middle",
-  "anchor_to": "left_middle",
-  "offset": [
-   3,
-   0
-  ],
-  "text": "#text",
-  "color": [
-   0.67,
-   0.67,
-   0.67
-  ],
-  "localize": false,
-  "enable_profanity_filter": true,
-  "bindings": [
-   {
-    "binding_type": "collection",
-    "binding_name": "#auto_complete_text",
-    "binding_name_override": "#raw",
-    "binding_collection_name": "auto_complete"
-   },
-   {
-    "binding_type": "view",
-    "source_property_name": "(#raw)",
-    "target_property_name": "#text"
-   }
-  ]
- },
- "jchat_selected": {
-  "type": "panel",
-  "size": [
-   "100%",
-   "100%"
-  ],
-  "controls": [
-   {
-    "bg": {
-     "type": "image",
-     "texture": "textures/ui/White",
-     "color": [
-      0,
-      0,
-      0
-     ],
-     "alpha": 1,
-     "size": [
-      "100%",
-      "100%"
+     "layer": 4,
+     "button_mappings": [
+      {
+       "from_button_id": "button.menu_select",
+       "to_button_id": "button.click_autocomplete",
+       "mapping_type": "pressed",
+       "handle_select": true,
+       "handle_deselect": false
+      },
+      {
+       "from_button_id": "button.menu_ok",
+       "to_button_id": "button.click_autocomplete",
+       "mapping_type": "focused"
+      }
      ]
-    }
-   },
-   {
-    "word@chat.jchat_word": {
-     "color": [
-      1,
-      1,
-      0.33
-     ],
-     "layer": 1
     }
    }
   ]

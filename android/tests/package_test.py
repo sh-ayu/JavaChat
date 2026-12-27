@@ -21,6 +21,8 @@ with tempfile.TemporaryDirectory() as folder:
     with zipfile.ZipFile(work/"JavaChat.mcmod") as z:
         assert z.read(lib.name) == lib.read_bytes()
         assert json.loads(z.read("manifest.json"))["minecraft_versions"] == ["1.26.71.1"]
+    # The structure checks live in one place and run on the package built above.
+    subprocess.run([sys.executable, root/"tests/mobile_ui_test.py", work/"JavaChat.mcmod"], check=True)
     target = work/"src/Target.hpp"
     original = target.read_bytes()
     target.write_bytes(original.replace(b"1.26.71.1", b"0.0.0.0"))

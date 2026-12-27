@@ -181,3 +181,121 @@ NODELETE を設定しているため更新後はゲームプロセスを再起�
 
 ## 2026-12-20 Android UI 0.8.5 / mod 0.2.2
 Device 1.26.71.1 updated via adb, backed up in mod-backups. SO 85d666d0, chat JSON 16cb5698, HUD enabled 10:54:30. Input width 62%, /g shows gamerule and msg without descriptions. ADB tap did not insert candidate. No release.
+
+## 2026-12-26 Android 0.2.3 / pack 0.9.0 (unreleased)
+XIG04, 1.26.71.1, com.mojang.minecraftpe. Backup mod-backups/JavaChat-20261226-001433. New touch list, 30-unit rows, original collection indices, separate send area. Package SHA-256 6f97237a3435df752060f9a2e3491f4185c8c7dcd89b405d5ecb60222679ea48. ARM64 build and 458 core tests, world/drain/lifecycle and package checks passed. All nine deployed hashes match. Device locked. Pending launch/HUD log, /g tap with Gboard, scroll, long names, IME composition and real touch sizing. If chat fails disable JavaChat in launcher and restart.
+
+## 2026-12-26 Android 0.2.4 / UI 0.9.2 (PC-only, unpublished)
+No device operations or network play. Never join servers or friends for testing. Use only a user-selected local test world after permission.
+Removed typed-only candidate text, bound candidate and button to the same slot, marked prefix rows and shortened long command labels. Windows controller offsets are not portable.
+ARM64 build, 458 core checks, lifecycle/drain/world, package and mobile_ui_test.py passed. Tests evaluate generated expressions under Python string semantics, not the game UI engine. Pending: real collection data, tap/scroll, Gboard composition, rendering and frame time. Package SHA256 4b07df63c721dc3419d70a2e462c9c2dac0ace87d8ee1c3de20ac001e8ad5f02.
+
+## 2026-12-26 Android 0.2.5 / UI 0.9.3 (PC only)
+Use the auto_complete grid and collection_details in game order. No fixed slots or prefix regrouping. Center the input strip and hide history during slash input.
+ARM64, package, UI expression/layout, world/drain/lifecycle and 458 core checks passed. SHA256 5233390E9B74C5F66396EE9D24584F5653AA4B955C28D36C6A16BBAF9541515A.
+Not deployed. Device rendering, focus, scroll and insertion pending user testing. Never join servers or friends.
+
+## 2026-12-26 Android 0.2.6 / UI 0.9.4 (deployed, candidates missing)
+All nine hashes matched and the HUD started, but /g showed no candidates (user report). Same for 0.2.5. The PC tests passed on both, so they did not cover this.
+
+## 2026-12-26 Android 0.2.7 / UI 0.9.6 (built, not deployed)
+- Review by Opus 5.6: 0.2.5/0.2.6 replaced the game's candidate grid (100% height) with a content-height grid in a scrolling panel. Likely cause: #get_grid_size reports how many rows fit, so height and rows waited for each other. Hypothesis until 0.2.7 shows candidates on the device.
+- Candidates use the game's auto_complete_panel again, as in 0.2.2. The pack only sets position, size and the row template. Do not define a grid, bindings, controls or visibility for commands_panel.
+- Candidate scrolling is dropped for now. Rows are 19 units (about 32dp on XIG04, was 14 / 23dp): 48dp rows would leave two above the keyboard. The 0.2.2 screenshot shows one blank row under the candidates, supplied by the game; it is kept because its use is unknown.
+- Label offsets are those of 0.2.2. The device behaves as if ' - ' were trimmed to '-', so names and values with a hyphen inside may be cut on screen (the inserted value is not affected). Values starting with '-' are shown whole.
+- Blank rows hide only their background. Pressed/focused rows are tinted, one label set per row. The button keeps the mappings inherited from common.button. Input bar layer is back to 2.
+- History and its unread button hide for "/" and while the text contains "@".
+- mobile_ui_test.py takes a package path, rejects 0.2.6 and evaluates labels with and without trimmed constants. package_test.py runs it on a fresh build.
+- Tap with the keyboard open: a synthetic tap closed the keyboard instead of pressing a button, also on the vanilla bar (2026-12-16). Check a finger tap with the keyboard open and closed separately.
+- If candidates are still missing, install 0.2.2 unchanged before editing the JSON again.
+- Deployed 2026-12-26 10:42 to XIG04 (1.26.71.1) over wireless adb, game closed. All nine hashes match, mods_config.json unchanged. Backup mod-backups/JavaChat-20261226-104244 (0.2.6). Package SHA-256 6d74fffd. In-game check by the user is pending.
+
+## 2026-12-26 0.2.7 on the device (user report)
+/g shows candidates, so the grid cause above is confirmed. Tapping a candidate did nothing. The list covered too much of the screen, the JavaChat HUD was drawn over the vanilla history, sent messages appeared late and the new-messages button stayed on.
+
+## 2026-12-26 Android 0.2.8 / UI 0.9.7 (deployed 11:01, in-game check pending)
+- messages_panel and new_messages_button only move. 0.2.7 replaced their bindings and hid them during "/"; likely cause of the permanent button and the late messages (#scrolled_to_end).
+- Candidates: 160 x 64 units at most, 16-unit rows, opaque. Dragging on them can still move the history behind.
+- Candidate button acts on touch down with button_up_right_of_first_refusal. The history scroll view and the text box deselect both act on the same touch. Hypothesis, not verified.
+- ScreenTracker replaces the single typing flag: a previous chat screen may be destroyed after the next one opens. Hypothesis. logcat tag JavaChat prints "chat screen opened/destroyed, open=N" (no chat content) to check it.
+- The closed HUD still waits for the destructor of the last chat screen.
+- ARM64 build, 458 core tests (rebuilt with -DNOMINMAX), screen/world/lifecycle/drain and package tests passed. Nine hashes match. Backup mod-backups/JavaChat-20261226-110121 (0.2.7). Package SHA-256 242c2951.
+
+## 2026-12-26 0.2.8 on the device (user report)
+Tapping still did nothing, the texts still overlapped, sent messages were late, the history had no background and could be scrolled off the screen. The ScreenTracker and touch priority changes did not fix anything and are gone.
+
+## 2026-12-26 Android 0.2.9 / UI 0.9.8 (deployed 13:18, in-game check pending)
+Found in libminecraftpe.so 1.26.71.1 (names are hashed with 32-bit FNV-1a):
+- #is_autocomplete_suggestion returns false unless controller+0xA3B is set. That is the constructor's third flag, which the developer console passes as 1. The game's candidate button is bound to it, so in the normal chat it is never visible and cannot be tapped. This is why every version failed. The button now follows the row text.
+- button.click_autocomplete (0x9231fe8) reads #collection_index and calls 0x92b1f0c, which writes the text at controller+0x9F8. It does not test 0xA3B. Keep collection_details on the button.
+- Row order: blank rows, candidates, one separator, usage lines. "..." marks a cut list.
+- ScreenView: tree +0x50. UIControl: position +0x10 (stale while bit 0 of +0x18 is set), flags +0x18, name +0x20, size +0x40, children +0x90.
+
+Decisions:
+- The history is drawn by the mod in both states, in ScreenView::render: before chat_screen (below the candidates), after hud_screen. The game's history and unread button are hidden by the pack, so two fonts cannot overlap. If the native part fails, no history is visible: disable the mod in the launcher.
+- HudGate replaces the open/destroy hooks. The HUD returns one frame after chat_screen is no longer drawn.
+- History drags are taken from the game only while the history can scroll, never on the candidates or the bar.
+- Input bar (user request): bottom edge, full width, 16 units. Buttons on the right, 30 units from the edge, because the navigation bar covers 142 px there while the keyboard is open.
+- mobile_ui_test.py: the centred-bar and keep-the-game's-history conditions were replaced because the design changed.
+
+Checks: ARM64 build, 458 core tests, overlay/world/drain/lifecycle, UI and package tests. New signatures match once each. Nine hashes match, mods_config.json unchanged. Backup mod-backups/JavaChat-20261226-131800 (0.2.8). Package SHA-256 2b96f7e0.
+logcat tag JavaChat: "chat screen shown" and "chat bar <top>..<bottom> of <w>x<h>" (no chat content).
+Not verified on the device: everything drawn or tapped, whether the keyboard stays open after a candidate tap, Gboard composition after an insertion.
+
+## 2026-12-26 0.2.9 on the device (user report)
+On a server the Bedrock chat and the JavaChat chat both appeared. adb had no log of that chat screen; which of the two causes below applied is not known.
+
+## 2026-12-26 Android 0.2.10 / UI 0.9.9 (deployed, in-game check pending)
+Found in libminecraftpe.so 1.26.71.1:
+- composeFullStack (0xc7095b0: manager, output, global, level) stacks level packs first, then the player's global packs (only if manager+0x16a is set), so a server pack that defines chat or HUD UI wins over JavaChat's. PC JavaChat pins its pack for the same reason; Android had no such step.
+- PackInstance is 0x108 bytes. 0x11ab22d4 returns its pack UUID. compose+0xb4 calls the vector insert (copy), compose+0x134 calls the duplicate removal that keeps the first entry. manager+0x50 is the stack in use.
+- 0x9daeb28 creates one HUD chat line (chat_item_factory / chat_grid_item), independent of any UI pack.
+
+Decisions:
+- The UI pack is moved to the top after each composition of the stack in use (src/PackPin.hpp). If the server switched the player's packs off, that is respected and nothing is added.
+- HUD chat lines are not created while the mod is active, so a server's HUD layout cannot show them.
+- If the visible chat screen contains messages_panel (UI pack not in use), JavaChat does not draw over it: the game's chat is shown alone.
+- Logs: "UI pack was at N of M packs (own list: ...)", "The game's chat screen is in use".
+Byte order of the stored UUID was not proven; all orders are accepted. "own list: -1" in the log would mean the id was not recognised.
+
+Checks: ARM64 build, 458 core tests, overlay (with pack order)/world/drain/lifecycle, UI and package tests. New signatures match once each. Hashes match. Backup mod-backups/JavaChat-20261226-194950 (0.2.9). Package SHA-256 65c3f0db.
+Not verified: joining a server, everything drawn or tapped.
+
+## 2026-12-27 0.2.10 on the device (user report and log)
+Tapping a candidate now inserts it. The UI pack was recognised ("own list: 0 of 1", top of 65 packs). Complaints: the black box of a message is too wide, the input touch area is too small, the candidates overlap the history. Whether the double chat on servers is gone was not stated.
+
+## 2026-12-27 Android 0.2.11 / UI 0.9.10 (deployed, in-game check pending)
+- The black box ends just past the longest visible line (at most the configured 320 units). While the chat is open the edge only grows. Text wrapping still uses the full width.
+- While the command list has a row with text, the history is not drawn and does not take drags (user request, same as the game). Log: "candidates shown, history hidden".
+- The input box control is 32 units high, the visible bar stays 16. It grows upwards because the bar touches the screen edge. Candidates are on a higher layer and keep their taps; history drags start above the box. The two buttons are unchanged.
+- mobile_ui_test.py: "input box height = bar height" was replaced by "twice the bar, text centred in the bar" because the request changed the design.
+Checks: ARM64 build, 458 core tests, overlay/world/drain/lifecycle, UI and package tests. Hashes match, mods_config.json unchanged. Backup mod-backups/JavaChat-20261227-082808 (0.2.10). Package SHA-256 ff637c5a.
+
+## 2026-12-27 0.2.11 on the device (user report)
+The double chat on servers is gone (fixed by 0.2.10). The box width is good but should start at the screen edge. The input touch area should be another 1.5 times larger. The history hides for candidates, but candidate texts overlap and descriptions are cut.
+
+## 2026-12-27 Android 0.2.12 / UI 0.9.11 (deployed, in-game check pending)
+- Candidate rows have one label with the whole "name - description" text. The 33 labels per row and scripts/mobile_ui.py are gone. Likely cause of the overlap (not observed): '%.Ns' counts bytes, so cutting inside a Japanese character broke the comparison and a second label with the full text appeared.
+- The list may use the full width; each row's background is only as wide as its text. Still 4 rows of 16 units. Usage lines longer than the screen are cut at the right edge.
+- Input touch area 48 units (visible bar 16). History and candidates start at x = 0 (leftOffset is 0 when there is no config.json).
+- mobile_ui_test.py: the name-only label checks and the 16 % area limit were replaced because descriptions are shown now.
+Checks: ARM64 build, 458 core tests, overlay/world/drain/lifecycle, UI and package tests. Hashes match, mods_config.json unchanged. Backup mod-backups/JavaChat-20261227-084717 (0.2.11). Package SHA-256 33a8d96f.
+
+## 2026-12-27 Android 0.2.13 / UI 0.9.12
+XIG04, 1.26.71.1. 9 hashes matched. Backup mod-backups/JavaChat-20261227-104044. mcmod 6bd69ba0. Not launched.
+ChatSend 0x92091ac called by button and tick, previews non-command input for up to 2 s. Matching incoming suffix only removes the preview, never the authoritative line.
+ChatChoice 0x9231fe8 reads callback+8 and controller+0x9f8. ChatRefresh 0x9209040 checks +0xb15 and syncs the input next tick. All three signatures unique in the reference SO. Only a tapped /gamemode adds a separator. Grid still 4 rows pending approval.
+DeleteRepeat uses Android UI looper and focused textInputWidget for DEL holds (450 ms, 75 ms, max 4 s). IME paths without held key events unverified. ARM64 build, core 458, overlay/world/drain/lifecycle and package tests passed. Pending user check of all three behaviors. Do not join servers.
+
+## 2026-12-27 Android 0.2.14 / UI 0.9.13
+Standard candidate grid capped at 8 rows of 16 units, still limited by available height minus 20. Layout tests reject 0.2.13 and pass 8 sizes including 147/148 boundary. ARM64, core 458, host and package tests passed. XIG04 all 9 hashes matched. Backup mod-backups/JavaChat-20261227-105406. Pending user check of /gamemode suggestions and touch in game.
+
+## 0.2.15 / UI 0.9.14
+No ellipsis on local sends. First standard matching echo supplies the name for subsequent previews in the same world. Candidate backgrounds joined without moving tap targets. ARM64, overlay, package, host and core tests passed. XIG04, nine hashes matched, backup mod-backups/JavaChat-20261227-211732. Not launched.
+
+## 0.2.16 Android 1.26.71.1
+LocalPlayer tick copies player name at 0xB40 (same build as Neat Android) once per world. Invalid or missing name retains the echo fallback. XIG04 nine hashes matched, backup mod-backups/JavaChat-20261227-213559. Core 458, host and package tests passed. Pending device check for Local player name ready and first chat.
+
+## Android 1.0.0
+User confirmed 0.2.16 on XIG04. The Android release keeps its native binary and UI files byte-for-byte, updating only the two manifests. Tag android-v1.0.0 on android-port. Windows versions are independent. ARM64 rebuild, 458 core tests, host and package checks passed.
+SHA-256 JavaChat-Android-1.0.0.mcmod c5a1afea5f3ee9a37dd0088245dde66e4460419fad7f2338fa8b12fc8a2fd72d
