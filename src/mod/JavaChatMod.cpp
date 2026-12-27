@@ -7,6 +7,7 @@
 #include "mod/ChatHeadsBridge.h"
 #include "mod/ChatFontManager.h"
 #include "mod/ChatRenderer.h"
+#include "mod/LLCompat.h"
 #include "mod/PackPinner.h"
 
 #include <algorithm>
@@ -244,8 +245,8 @@ void syncChatTextBox(
     int                   caretPos = -1
 ) noexcept {
     try {
-        chatCtrl.mCurrentMessage.get()       = newText;
-        chatCtrl.mCurrentHistoryPrefix.get() = newText;
+        raw(chatCtrl.mCurrentMessage) = newText;
+        raw(chatCtrl.mCurrentHistoryPrefix) = newText;
         chatCtrl.mUpdateIntellisense         = refreshIntellisense;
         if (auto app = ll::service::getAppPlatform()) {
             app->setTextBoxBackend(newText);
@@ -256,10 +257,10 @@ void syncChatTextBox(
 }
 
 std::string_view extractGuiMessageText(GuiMessage const& gm, std::string& scratch) {
-    std::string const& full = gm.mFullString.get();
+    std::string const& full = raw(gm.mFullString);
     if (!full.empty()) return full;
-    std::string const& user = gm.mUsername.get();
-    std::string const& body = gm.mMessage.get();
+    std::string const& user = raw(gm.mUsername);
+    std::string const& body = raw(gm.mMessage);
     if (!user.empty() && !body.empty()) {
         scratch = "<" + user + "> " + body;
         return scratch;
@@ -281,7 +282,7 @@ TextComponent* findDisplayTextComponent(
             ctrlSlot = tree->getControlByName("display_text", false);
         }
         if (!ctrlSlot) return nullptr;
-        auto const& lookup = ctrlSlot->mRenderableComponentLookup.get();
+        auto const& lookup = raw(ctrlSlot->mRenderableComponentLookup);
         if (lookup.size() != 1 || !lookup[0]) return nullptr;
         auto* tc = reinterpret_cast<TextComponent*>(lookup[0]);
         // RTTI-free type guard: verify TextComponent::mFontRepository matches the live FontRepository.
@@ -296,11 +297,11 @@ TextComponent* findDisplayTextComponent(
 
 std::optional<std::pair<float, float>> readJavaChatInputSize(UIControl const& label) noexcept {
     auto clip = label.mParent.lock();
-    if (!clip || clip->mName.get() != "clipper_panel") return std::nullopt;
+    if (!clip || raw(clip->mName) != "clipper_panel") return std::nullopt;
     auto centering = clip->mParent.lock();
     auto editBox = centering ? centering->mParent.lock() : nullptr;
     auto bar = editBox ? editBox->mParent.lock() : nullptr;
-    if (!bar || bar->mName.get() != "jchat_input_bar") return std::nullopt;
+    if (!bar || raw(bar->mName) != "jchat_input_bar") return std::nullopt;
     float const barHeight = static_cast<glm::vec2 const&>(bar->mSize).y;
     float const clipHeight = static_cast<glm::vec2 const&>(clip->mSize).y;
     if (!std::isfinite(barHeight) || !std::isfinite(clipHeight) || barHeight <= 0.0f || clipHeight <= 0.0f) {
@@ -746,7 +747,7 @@ void JavaChatMod::renderChatLayer(ll::event::render::UIRenderEvent& event, bool 
         // O(1) fast-path check before copying GuiMessages or formatting timestamps.
         auto guiPtr = client.getGuiData();
         if (!guiPtr.get().get()) return;
-        auto const& msgs = guiPtr->mGuiMessages.get();
+        auto const& msgs = raw(guiPtr->mGuiMessages);
         std::string firstScratch;
         std::string lastScratch;
         std::string_view firstSv;
@@ -773,8 +774,8 @@ void JavaChatMod::renderChatLayer(ll::event::render::UIRenderEvent& event, bool 
                 snap.fullText    = std::string(extractGuiMessageText(gm, scratch));
                 snap.duration    = gm.mDuration;
                 snap.messageType = static_cast<int>(gm.mType);
-                snap.username    = gm.mUsername.get();
-                snap.authorXuid  = gm.mAuthorXuid.get();
+                snap.username    = raw(gm.mUsername);
+                snap.authorXuid  = raw(gm.mAuthorXuid);
                 incoming.push_back(std::move(snap));
             }
             std::string     tsPrefix = formatLocalTimestamp();
@@ -867,14 +868,14 @@ void JavaChatMod::renderChatLayer(ll::event::render::UIRenderEvent& event, bool 
             bool                     hasUsage            = false;
             bool                     intellisensePending = false;
             if (chatCtrl && !chatCtrl->mIsDevConsole) {
-                curMsg              = chatCtrl->mCurrentMessage.get();
+                curMsg              = raw(chatCtrl->mCurrentMessage);
                 intellisensePending = chatCtrl->mUpdateIntellisense;
-                auto const& ih      = chatCtrl->mIntellisense.get();
-                hasUsage            = !ih.mIntellisenseMessages.get().empty();
-                auto const& ac      = ih.mAutoCompleteMessages.get();
+                auto const& ih      = raw(chatCtrl->mIntellisense);
+                hasUsage            = !raw(ih.mIntellisenseMessages).empty();
+                auto const& ac      = raw(ih.mAutoCompleteMessages);
                 rawAutoCompleteTexts.reserve(ac.size());
                 for (auto const& item : ac) {
-                    rawAutoCompleteTexts.push_back(item.text.get());
+                    rawAutoCompleteTexts.push_back(raw(item.text));
                 }
             }
 
@@ -1264,7 +1265,7 @@ std::optional<unsigned int> JavaChatMod::handleChatTextEditAfter(
         std::lock_guard lock(mMutex);
         if (!mConfig.enabled || chatCtrl.mIsDevConsole) return std::nullopt;
 
-        std::string const curMsg = chatCtrl.mCurrentMessage.get();
+        std::string const curMsg = raw(chatCtrl.mCurrentMessage);
         if (mPendingInputEdit.has_value()) {
             if (mPendingInputEdit->clearFromSnapshot.has_value()
                 && textEditResult == static_cast<int>(::TextCharEventResult::Success)) {

@@ -2,6 +2,7 @@
 
 #include "core/ChatConfig.h"
 #include "core/ChatFormatter.h"
+#include "mod/LLCompat.h"
 
 #include <algorithm>
 #include <array>
@@ -275,7 +276,7 @@ bool applyFontToLabelControl(
     uint64_t                     fallbackId
 ) noexcept {
     if (!ctrl || !primary) return false;
-    auto const& lookup = ctrl->mRenderableComponentLookup.get();
+    auto const& lookup = raw(ctrl->mRenderableComponentLookup);
     if (lookup.size() != 1 || !lookup[0]) return false;
 
     auto* tc = reinterpret_cast<TextComponent*>(lookup[0]);
@@ -287,12 +288,12 @@ bool applyFontToLabelControl(
         h.mFontId        = id;
         h.mIsDummyHandle = false;
     };
-    setHandle(tc->mFontHandle.get(), primary, primaryId);
-    setHandle(tc->mPrimaryFontHandle.get(), primary, primaryId);
+    setHandle(raw(tc->mFontHandle), primary, primaryId);
+    setHandle(raw(tc->mPrimaryFontHandle), primary, primaryId);
     if (fallback) {
-        setHandle(tc->mBackupFontHandle.get(), fallback, fallbackId);
+        setHandle(raw(tc->mBackupFontHandle), fallback, fallbackId);
     }
-    tc->mCachedFontSources.get().clear();
+    raw(tc->mCachedFontSources).clear();
     tc->mCachedTextDirty = true;
     return true;
 }
@@ -304,11 +305,11 @@ bool controlNeedsFontSync(
     uint64_t              primaryId
 ) noexcept {
     if (!ctrl || !primaryPtr) return false;
-    auto const& lookup = ctrl->mRenderableComponentLookup.get();
+    auto const& lookup = raw(ctrl->mRenderableComponentLookup);
     if (lookup.size() != 1 || !lookup[0]) return false;
     auto const* tc = reinterpret_cast<TextComponent const*>(lookup[0]);
     if (tc->mFontRepository.get().get() != repoPtr) return false;
-    auto const& h = tc->mFontHandle.get();
+    auto const& h = raw(tc->mFontHandle);
     return h.mFontId != primaryId || h.mDefaultFont.get() != primaryPtr;
 }
 
@@ -319,7 +320,7 @@ struct ResolvedFont {
 
 std::shared_ptr<Font> fontFromLoadedTable(FontRepository const* repo, uint64_t id) noexcept {
     if (!repo || id == FontRepository::INVALID_FONT()) return {};
-    auto const& loaded = repo->mLoadedFonts.get();
+    auto const& loaded = raw(repo->mLoadedFonts);
     if (id < loaded.size()) {
         return loaded[id].get();
     }
@@ -341,7 +342,7 @@ ResolvedFont resolveHandle(
 
 ResolvedFont resolveByName(FontRepository const* repo, std::string const& name) noexcept {
     if (!repo) return {};
-    auto const& idMap = repo->mFontNameToIdentifier.get();
+    auto const& idMap = raw(repo->mFontNameToIdentifier);
     if (auto it = idMap.find(name); it != idMap.end()) {
         if (auto live = fontFromLoadedTable(repo, it->second)) {
             return {std::move(live), it->second};
@@ -512,14 +513,14 @@ void ChatFontManager::ensureResolved(ClientInstance& client, MinecraftUIRenderCo
         // Fallback & default font: true Mojangles pixel font from mFontHandle / mDefaultFontId.
         ResolvedFont fb;
         if (repoPtr) {
-            fb = resolveHandle(repoPtr, repoPtr->mFontHandle.get(), repoPtr->mDefaultFontId);
+            fb = resolveHandle(repoPtr, raw(repoPtr->mFontHandle), repoPtr->mDefaultFontId);
         }
         if (!fb.font) {
             FontHandle ch = client.getFontHandle();
             fb            = resolveHandle(repoPtr, ch, ch.mFontId);
         }
         if (!fb.font) {
-            auto const& dbg = ctx.mDebugTextFontHandle.get();
+            auto const& dbg = raw(ctx.mDebugTextFontHandle);
             fb              = resolveHandle(repoPtr, dbg, dbg.mFontId);
         }
 
@@ -530,7 +531,7 @@ void ChatFontManager::ensureResolved(ClientInstance& client, MinecraftUIRenderCo
 
         ResolvedFont chosen;
         if (mIsCustomSpec && repoPtr) {
-            auto const& idMap = repoPtr->mFontNameToIdentifier.get();
+            auto const& idMap = raw(repoPtr->mFontNameToIdentifier);
             if (auto it = idMap.find(mCustomRegName); it != idMap.end()) {
                 if (auto live = fontFromLoadedTable(repoPtr, it->second)) {
                     chosen.font = std::move(live);
@@ -558,17 +559,17 @@ void ChatFontManager::ensureResolved(ClientInstance& client, MinecraftUIRenderCo
             if (mConfiguredSpec == "default") {
                 chosen = fb;
             } else if (mConfiguredSpec == "ui") {
-                chosen = resolveHandle(repoPtr, repoPtr->mUIFontHandle.get(), repoPtr->mUIFontId);
+                chosen = resolveHandle(repoPtr, raw(repoPtr->mUIFontHandle), repoPtr->mUIFontId);
             } else if (mConfiguredSpec == "smooth") {
-                chosen = resolveHandle(repoPtr, repoPtr->mSmoothFontLatinHandle.get(), repoPtr->mSmoothFontLatinFontId);
+                chosen = resolveHandle(repoPtr, raw(repoPtr->mSmoothFontLatinHandle), repoPtr->mSmoothFontLatinFontId);
                 if (!chosen.font) chosen = resolveByName(repoPtr, "SmoothFontLatin");
                 if (!chosen.font) chosen = resolveByName(repoPtr, "smooth");
             } else if (mConfiguredSpec == "unicode") {
-                chosen = resolveHandle(repoPtr, repoPtr->mUnicodeFontHandle.get(), repoPtr->mUnicodeFontId);
+                chosen = resolveHandle(repoPtr, raw(repoPtr->mUnicodeFontHandle), repoPtr->mUnicodeFontId);
                 if (!chosen.font) chosen = resolveByName(repoPtr, "unicode");
                 if (!chosen.font) chosen = resolveByName(repoPtr, "UnicodeFont");
             } else if (mConfiguredSpec == "rune") {
-                chosen = resolveHandle(repoPtr, repoPtr->mRuneFontHandle.get(), repoPtr->mRuneFontId);
+                chosen = resolveHandle(repoPtr, raw(repoPtr->mRuneFontHandle), repoPtr->mRuneFontId);
             } else if (mConfiguredSpec == "SmoothSmall") {
                 if (auto live = fontFromLoadedTable(repoPtr, repoPtr->mSmoothSmallFontID)) {
                     chosen = {std::move(live), repoPtr->mSmoothSmallFontID};

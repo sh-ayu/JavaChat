@@ -1,5 +1,7 @@
 #include "mod/PackPinner.h"
 
+#include "mod/LLCompat.h"
+
 #include <algorithm>
 #include <cctype>
 #include <memory>
@@ -41,7 +43,7 @@ bool readEntryUuid(PackInstance const& pi, std::string& uuidOut) {
         if (!impl || !impl->mPack.get()) return false;
         auto const* manifest = impl->mPack.get()->mManifest.get();
         if (!manifest) return false;
-        uuidOut = toLowerAscii(manifest->mIdentity->mId->asString());
+        uuidOut = toLowerAscii(raw(raw(manifest->mIdentity).mId).asString());
         return true;
     } catch (...) {
         return false;
@@ -164,7 +166,7 @@ void PackPinner::onAfterCompose(void const* mgrVoid, void* outputStackVoid) noex
 
         auto& output = *static_cast<ResourcePackStack*>(outputStackVoid);
         auto& repo   = client.getResourcePackRepository();
-        auto& vec    = output.mStack.get();
+        auto& vec    = raw(output.mStack);
 
         // Already pinned at index 0? Nothing to do.
         if (!vec.empty()) {
@@ -212,7 +214,7 @@ void PackPinner::onAfterCompose(void const* mgrVoid, void* outputStackVoid) noex
         }
         mPackFoundLast.store(true, std::memory_order_relaxed);
 
-        auto targetSp = repo.getResourcePackForPackId(manifest->mIdentity.get());
+        auto targetSp = repo.getResourcePackForPackId(raw(manifest->mIdentity));
         if (!targetSp) return;
 
         // Snapshot existing entries without copying/moving PackInstance (PackReport copy ops are MCNAPI).
@@ -238,7 +240,7 @@ void PackPinner::onAfterCompose(void const* mgrVoid, void* outputStackVoid) noex
             k.pack         = pi.mPack.get();
             k.subpackIndex = pi.mSubpackIndex;
             k.settings     = pi.mPackSettings;
-            k.stats        = pi.mStats.get();
+            k.stats        = raw(pi.mStats);
             k.revision     = pi.mRevision;
             k.isDependent  = false;
             k.uuid         = std::move(uuid);
@@ -266,7 +268,7 @@ void PackPinner::onAfterCompose(void const* mgrVoid, void* outputStackVoid) noex
                 size_t const prevSize = vec.size();
                 output.add(::PackInstance(k.pack, k.subpackIndex, k.isDependent, k.settings), nn, k.isDependent);
                 if (vec.size() > prevSize && vec.back().mPack.get() == k.pack) {
-                    vec.back().mStats.get() = k.stats;
+                    raw(vec.back().mStats) = k.stats;
                     vec.back().mRevision    = k.revision;
                 }
             }

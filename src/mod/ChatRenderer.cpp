@@ -1,6 +1,7 @@
 #include "mod/ChatRenderer.h"
 
 #include "mod/ChatHeadsBridge.h"
+#include "mod/LLCompat.h"
 
 #include <algorithm>
 #include <cmath>
@@ -59,7 +60,7 @@ private:
 
 std::shared_ptr<Font> getFallbackDebugFont(MinecraftUIRenderContext& ctx) noexcept {
     try {
-        return ctx.mDebugTextFontHandle.get().mDefaultFont;
+        return raw(ctx.mDebugTextFontHandle).mDefaultFont;
     } catch (...) {
         return {};
     }

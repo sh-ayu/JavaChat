@@ -2,6 +2,7 @@
 
 #include "core/ChatFormatter.h"
 #include "core/CommandSuggestions.h"
+#include "mod/LLCompat.h"
 
 #include <algorithm>
 #include <array>
@@ -144,7 +145,7 @@ LL_TYPE_INSTANCE_HOOK(
         return static_cast<::ui::ViewRequest>(*navResult);
     }
     bool const isTextEdit  = (screenEvent.type == ::ScreenEventType::TextEditChange);
-    int const  textEditRes = isTextEdit ? static_cast<int>(screenEvent.data.get().textEdit.get().result) : 0;
+    int const  textEditRes = isTextEdit ? static_cast<int>(raw(raw(screenEvent.data).textEdit).result) : 0;
     bool const sendTrigger = hooks.isSendTriggerEvent(&screenEvent);
     auto       req         = origin(screenEvent);
     if (isTextEdit && !sendTrigger) {
@@ -173,7 +174,7 @@ LL_TYPE_INSTANCE_HOOK(
     }
 
     auto&        mcCtx   = static_cast<::MinecraftUIRenderContext&>(context);
-    size_t const beforeN = mcCtx.mTextToDraw.get().size();
+    size_t const beforeN = raw(mcCtx.mTextToDraw).size();
     origin(context);
     hooks.processDisplayTextAfterRender(this, &mcCtx, beforeN, this->mShouldRenderCaret, this->mCaretBlinkVisible);
 }
@@ -198,7 +199,7 @@ LL_TYPE_INSTANCE_HOOK(
     HudScreenControllerCtorHook,
     ::ll::memory::HookPriority::Normal,
     HudScreenController,
-    &HudScreenController::$ctor,
+    constructorThunk<HudScreenController>(),
     void*,
     ::std::shared_ptr<::ClientInstanceScreenModel> model
 ) {
@@ -1077,14 +1078,14 @@ std::optional<unsigned int> ChatBehaviorHooks::onChatSearchEventBefore(
         }
         auto const& ev = *static_cast<::ScreenEvent const*>(screenEventPtr);
         if (ev.type == ::ScreenEventType::TextEditChange) {
-            auto const& te = ev.data.get().textEdit.get();
+            auto const& te = raw(raw(ev.data).textEdit);
             if (te.result == ::TextCharEventResult::EnterPressed) {
                 return static_cast<unsigned int>(::ui::ViewRequest::ConsumeEvent);
             }
             return std::nullopt;
         }
         if (ev.type == ::ScreenEventType::ButtonEvent) {
-            auto const& btn = ev.data.get().button.get();
+            auto const& btn = raw(raw(ev.data).button);
             if (btn.id == kButtonSendId) {
                 return static_cast<unsigned int>(::ui::ViewRequest::ConsumeEvent);
             }
@@ -1122,7 +1123,7 @@ std::optional<unsigned int> ChatBehaviorHooks::onChatNavButtonBefore(
         auto const& ev = *static_cast<::ScreenEvent const*>(screenEventPtr);
         if (ev.type != ::ScreenEventType::ButtonEvent) return std::nullopt;
 
-        auto const& btn = ev.data.get().button.get();
+        auto const& btn = raw(raw(ev.data).button);
         if (btn.state != ::ButtonState::Down) return std::nullopt;
 
         bool const isNavBtn = (btn.id == kButtonChatAutocompleteId) || (btn.id == kButtonChatAutocompleteBackId)
@@ -1195,13 +1196,13 @@ void ChatBehaviorHooks::processDisplayTextAfterRender(
     try {
         if (!shouldHookDisplayText(textCompPtr, renderContextPtr) || !renderContextPtr) return;
         auto& mcCtx = *static_cast<::MinecraftUIRenderContext*>(renderContextPtr);
-        auto& items = mcCtx.mTextToDraw.get();
+        auto& items = raw(mcCtx.mTextToDraw);
         if (items.empty() || items.size() <= beforeCount || items.size() != beforeCount + 1) return;
 
         auto& item = items.back();
 
         std::string_view rawSv;
-        auto const&      textVar = item.mText.get();
+        auto const&      textVar = raw(item.mText);
         if (auto const* sp = std::get_if<std::string>(&textVar)) {
             rawSv = *sp;
         } else if (auto const* svp = std::get_if<std::string_view>(&textVar)) {
@@ -1212,11 +1213,11 @@ void ChatBehaviorHooks::processDisplayTextAfterRender(
 
         // Copy string & scalar state BEFORE calling mcCtx.drawText (which may reallocate `items`).
         std::string         plainCopy(rawSv);
-        RectangleArea const origArea     = item.mArea.get();
+        RectangleArea const origArea     = raw(item.mArea);
         int const           origCaret    = item.mCaretLocation;
         Font* const         fontPtr      = &item.mFont;
         float const         fontScale    = item.mFontScale;
-        mce::Color const    origColor    = item.mColor.get();
+        mce::Color const    origColor    = raw(item.mColor);
         float const         linePad      = item.mLinePadding;
         ::ui::TextAlignment align        = item.mAlignment;
         bool const          shadow       = item.mShadow;
@@ -1323,7 +1324,7 @@ void ChatBehaviorHooks::processDisplayTextAfterRender(
         }
 
         if (!coloredToDraw.empty()) {
-            item.mText.get()    = std::string{};
+            raw(item.mText)     = std::string{};
             item.mCaretLocation = -1;
 
             mce::Color const baseRgb(origColor.r, origColor.g, origColor.b, 1.0f);
@@ -1394,11 +1395,11 @@ bool ChatBehaviorHooks::isSendTriggerEvent(void const* screenEventPtr) const noe
         if (!mAutoCloseOnSend.load(std::memory_order_relaxed)) return false;
         auto const& ev = *static_cast<::ScreenEvent const*>(screenEventPtr);
         if (ev.type == ::ScreenEventType::TextEditChange) {
-            auto const& te = ev.data.get().textEdit.get();
+            auto const& te = raw(raw(ev.data).textEdit);
             return te.result == ::TextCharEventResult::EnterPressed;
         }
         if (ev.type == ::ScreenEventType::ButtonEvent) {
-            auto const& btn = ev.data.get().button.get();
+            auto const& btn = raw(raw(ev.data).button);
             return btn.id == kButtonSendId && btn.state == ::ButtonState::Down
                 && btn.previousState != ::ButtonState::Down;
         }
@@ -1428,7 +1429,7 @@ void ChatBehaviorHooks::onAfterSendTrigger(void* controllerPtr, unsigned int vie
 
         auto* chatCtrl = static_cast<::ChatScreenController*>(controllerPtr);
         if (chatCtrl->mIsDevConsole) return;
-        if (chatCtrl->mLeaveScreen.get().mShouldLeave) return;
+        if (raw(chatCtrl->mLeaveScreen).mShouldLeave) return;
 
         if (chatCtrl->mSendMessage) {
             // Bedrock deferred _sendChatMessage() to ChatScreenController::tick(); close once sent.
@@ -1447,7 +1448,7 @@ void ChatBehaviorHooks::pollPendingAutoClose(ScreenView const& screenView) noexc
             if (!mShutdown.load(std::memory_order_relaxed)) {
                 if (auto* chatCtrl = static_cast<::ChatScreenController*>(screenView.mController.get())) {
                     clearPendingAutoClose();
-                    if (!chatCtrl->mIsDevConsole && !chatCtrl->mLeaveScreen.get().mShouldLeave) {
+                    if (!chatCtrl->mIsDevConsole && !raw(chatCtrl->mLeaveScreen).mShouldLeave) {
                         chatCtrl->leaveScreen("chat_screen");
                     }
                 }
@@ -1477,7 +1478,7 @@ void ChatBehaviorHooks::pollPendingAutoClose(ScreenView const& screenView) noexc
             return; // Wait until tick() dispatches _sendChatMessage().
         }
         clearPendingAutoClose();
-        if (!chatCtrl->mIsDevConsole && !chatCtrl->mLeaveScreen.get().mShouldLeave) {
+        if (!chatCtrl->mIsDevConsole && !raw(chatCtrl->mLeaveScreen).mShouldLeave) {
             chatCtrl->leaveScreen("chat_screen");
         }
     } catch (...) {
