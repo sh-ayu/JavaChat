@@ -2,6 +2,11 @@
 
 All notable changes to **JavaChat** will be documented in this file.
 
+## [1.2.5] - 2026-12-28
+
+- Publish Windows x64 and Android ARM64 together under one version.
+- Add the Android 1.26.71.1 LeviLauncher package to lip.toml.
+
 ## [1.2.4] - 2026-12-16
 
 ### Added

@@ -1,0 +1,25 @@
+{
+ "format_version": 2,
+ "header": {
+  "name": "JavaChat UI",
+  "description": "Managed by LeviLauncher. Disable JavaChat and restart to restore vanilla chat.",
+  "uuid": "10eb0fb0-cc97-4944-bd02-b7e9f8529e9f",
+  "version": [
+   1, 0, 0
+  ],
+  "min_engine_version": [
+   1,
+   26,
+   70
+  ]
+ },
+ "modules": [
+  {
+   "type": "resources",
+   "uuid": "03180264-cf3b-4c37-ae7d-d3f23eaf1f2a",
+   "version": [
+    1, 0, 0
+   ]
+  }
+ ]
+}

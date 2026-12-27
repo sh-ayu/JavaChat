@@ -25,6 +25,27 @@
 namespace javachat {
 namespace {
 
+// Parses the whole of `text` as a finite double. Android's libc++ has no floating-point
+// std::from_chars, so it falls back to a classic-locale stream there.
+bool parseFiniteDouble(std::string const& text, double& out) {
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    double parsed = 0.0;
+    auto   res    = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    if (res.ec != std::errc{} || res.ptr != text.data() + text.size() || !std::isfinite(parsed)) return false;
+    out = parsed;
+    return true;
+#else
+    if (!text.empty() && text.front() == '+') return false;
+    std::istringstream in(text);
+    in.imbue(std::locale::classic());
+    double parsed = 0.0;
+    in >> std::noskipws >> parsed;
+    if (in.fail() || in.peek() != std::char_traits<char>::eof() || !std::isfinite(parsed)) return false;
+    out = parsed;
+    return true;
+#endif
+}
+
 float clampFinite(float v, float lo, float hi, float fallback) noexcept {
     if (!std::isfinite(v)) return fallback;
     return std::clamp(v, lo, hi);
@@ -434,10 +455,9 @@ bool parseConfigJson(std::string_view jsonText, ChatConfig& outConfig, std::stri
             };
             auto readFloat = [&](float& dst) {
                 if (kind == 'n') {
-                    float parsed = 0.0f;
-                    auto  res    = std::from_chars(val.data(), val.data() + val.size(), parsed);
-                    if (res.ec == std::errc{} && res.ptr == val.data() + val.size() && std::isfinite(parsed)) {
-                        dst = parsed;
+                    double parsed = 0.0;
+                    if (parseFiniteDouble(val, parsed) && std::isfinite(static_cast<float>(parsed))) {
+                        dst = static_cast<float>(parsed);
                     } else {
                         warnings.push_back(key + " out of float range");
                     }
@@ -448,8 +468,7 @@ bool parseConfigJson(std::string_view jsonText, ChatConfig& outConfig, std::stri
             auto readInt = [&](int& dst) {
                 if (kind == 'n') {
                     double parsed = 0.0;
-                    auto   res    = std::from_chars(val.data(), val.data() + val.size(), parsed);
-                    if (res.ec == std::errc{} && res.ptr == val.data() + val.size() && std::isfinite(parsed)) {
+                    if (parseFiniteDouble(val, parsed)) {
                         double const rounded = std::round(parsed);
                         double const lo      = static_cast<double>(std::numeric_limits<int>::min());
                         double const hi      = static_cast<double>(std::numeric_limits<int>::max());

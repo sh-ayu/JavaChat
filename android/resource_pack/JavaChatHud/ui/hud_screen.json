@@ -1,0 +1,5 @@
+{
+ "namespace":"hud",
+ "chat_panel/stack_panel":{"visible":false},
+ "chat_grid_item":{"visible":false}
+}

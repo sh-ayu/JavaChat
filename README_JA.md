@@ -1,5 +1,7 @@
 # JavaChat
 
+**Android版** · [導入方法・対応環境](android/README.md#日本語) · [v1.2.5 ダウンロード](https://github.com/sh-ayu/JavaChat/releases/tag/v1.2.5)
+
 [English README is here (README.md)](README.md)
 
 Minecraft Bedrock（統合版 / Windows x64）の重いチャット画面を、**本家 Java Edition に忠実な軽量チャットオーバーレイ＋ミニマル 1 行入力欄**へ置き換える **LeviLamina クライアント MOD** です。

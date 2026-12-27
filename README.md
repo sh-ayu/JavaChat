@@ -1,5 +1,7 @@
 # JavaChat
 
+**Android** · [Installation and compatibility](android/README.md) · [Download v1.2.5](https://github.com/sh-ayu/JavaChat/releases/tag/v1.2.5)
+
 [日本語版 README はこちら (README_JA.md)](README_JA.md)
 
 A lightweight **LeviLamina client mod** for **Minecraft Bedrock Edition** (Windows x64) that replaces Bedrock's heavy chat UI with an authentic **Minecraft: Java Edition** style chat overlay and lag-free single-line input bar.
