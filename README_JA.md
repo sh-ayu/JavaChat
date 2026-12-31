@@ -16,11 +16,11 @@ Minecraft Bedrock（統合版 / Windows x64）の重いチャット画面を、*
 
 | JavaChat 有効 | JavaChat 無効 |
 | --- | --- |
-| ![細い入力欄の Java 風チャット](docs/screenshots/java-style-chat.png) | ![入力欄の横に設定ボタンがある統合版標準のチャット](docs/screenshots/bedrock-chat.png) |
+| ![細い入力欄の Java 風チャット](https://raw.githubusercontent.com/sh-ayu/JavaChat/main/docs/screenshots/java-style-chat.png) | ![入力欄の横に設定ボタンがある統合版標準のチャット](https://raw.githubusercontent.com/sh-ayu/JavaChat/main/docs/screenshots/bedrock-chat.png) |
 
 **コマンド補完**
 
-![gamemode の候補が黄色で表示された Java 風のコマンド補完](docs/screenshots/command-suggestions.png)
+![gamemode の候補が黄色で表示された Java 風のコマンド補完](https://raw.githubusercontent.com/sh-ayu/JavaChat/main/docs/screenshots/command-suggestions.png)
 
 ---
 

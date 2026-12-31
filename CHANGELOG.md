@@ -2,6 +2,10 @@
 
 All notable changes to **JavaChat** will be documented in this file.
 
+## [Unreleased]
+
+- Smaller download: the README screenshots are no longer in the Windows ZIP (they load from GitHub), and the icon file is smaller.
+
 ## [1.3.0] - 2026-12-31
 
 The changes below are for Windows. The Android package has the same mod files as 1.2.5.

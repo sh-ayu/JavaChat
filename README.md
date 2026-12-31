@@ -16,11 +16,11 @@ Use `/jchat toggle` to switch between the Java-style chat and the default Bedroc
 
 | JavaChat enabled | JavaChat disabled |
 | --- | --- |
-| ![Java-style chat with a slim input bar](docs/screenshots/java-style-chat.png) | ![Default Bedrock chat with a settings button next to the input field](docs/screenshots/bedrock-chat.png) |
+| ![Java-style chat with a slim input bar](https://raw.githubusercontent.com/sh-ayu/JavaChat/main/docs/screenshots/java-style-chat.png) | ![Default Bedrock chat with a settings button next to the input field](https://raw.githubusercontent.com/sh-ayu/JavaChat/main/docs/screenshots/bedrock-chat.png) |
 
 **Command suggestions**
 
-![Java-style autocomplete with the gamemode suggestion highlighted in yellow](docs/screenshots/command-suggestions.png)
+![Java-style autocomplete with the gamemode suggestion highlighted in yellow](https://raw.githubusercontent.com/sh-ayu/JavaChat/main/docs/screenshots/command-suggestions.png)
 
 ---
 
