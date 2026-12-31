@@ -2,6 +2,25 @@
 
 All notable changes to **JavaChat** will be documented in this file.
 
+## [1.3.0] - 2026-12-31
+
+The changes below are for Windows. The Android package has the same mod files as 1.2.5.
+
+### Added
+
+- ModMenuBE settings page in English and Japanese (`modmenu.json`).
+- Changes saved to `config.json` by ModMenuBE or a text editor apply automatically, without `/jchat reload`.
+- `highlightMentions`: show your name in yellow in new messages (on by default).
+- `chatFilter`: hide incoming messages that contain a listed term (empty by default).
+
+### Fixed
+
+- Tab completion of `@name` in a normal message no longer removes the `@`.
+
+### Changed
+
+- A valid `config.json` without the newer settings gets them added with default values on startup. Files with comments are left as they are.
+
 ## [1.2.5] - 2026-12-28
 
 - Publish Windows x64 and Android ARM64 together under one version.

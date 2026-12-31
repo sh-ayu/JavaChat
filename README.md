@@ -1,6 +1,6 @@
 # JavaChat
 
-**Android** · [Installation and compatibility](android/README.md) · [Download v1.2.5](https://github.com/sh-ayu/JavaChat/releases/tag/v1.2.5)
+**Android** · [Installation and compatibility](android/README.md) · [Download v1.3.0](https://github.com/sh-ayu/JavaChat/releases/tag/v1.3.0)
 
 [日本語版 README はこちら (README_JA.md)](README_JA.md)
 
@@ -89,6 +89,8 @@ Upgrades preserve your existing `mods/JavaChat/config/config.json`.
    ├── JavaChat.dll
    ├── manifest.json
    ├── config.sample.json
+   ├── modmenu.json
+   ├── icon.png
    ├── LICENSE
    ├── README.md
    ├── README_JA.md
@@ -138,6 +140,8 @@ All settings can be adjusted live in-game and are saved automatically to `config
 
 ## Configuration (`config.json`)
 
+With [ModMenuBE](https://github.com/AFAlimru/ModMenuBE) installed, every setting can be changed on its in-game page (English and Japanese). It is optional. Changes saved by ModMenuBE or a text editor apply automatically within about a second (only a new `.ttf` font needs a restart).
+
 Supports standard JSON as well as `//` line comments, `/* ... */` block comments, and trailing commas. Invalid or out-of-range fields fall back safely; malformed files are backed up as `config.json.corrupt-<timestamp>`.
 
 | Key | Default | Description |
@@ -168,6 +172,8 @@ Supports standard JSON as well as `//` line comments, `/* ... */` block comments
 | `font` | `"default"` | Built-in font (`default`/`smooth`/`unicode`/`MinecraftTen`/`rune`/`SmoothSmall`) or `.ttf` path/filename |
 | `clearHistoryOnWorldSwitch` | `true` | Clear history when joining/leaving a world or server |
 | `chatHeads` | `true` | Draw player heads when the [ChatHeads](https://github.com/sh-ayu/ChatHeads) mod is installed |
+| `highlightMentions` | `true` | Show your name in yellow in new messages. In messages without a `<sender>` part, only `@name` is colored. |
+| `chatFilter` | `""` | Hide incoming messages containing a pipe-separated term (e.g. `spam&#124;promo`). Ignores formatting and ASCII case. Existing history is retained. |
 | `verboseLog` | `false` | Emit extra diagnostic log lines |
 
 ---

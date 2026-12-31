@@ -51,6 +51,7 @@ struct ChatEntry {
     int                        repeatCount   = 1;
     int                        messageType   = 0;
     std::string                headKey;        // ChatHeads sender key ("" = no head)
+    std::string                mentionText;    // rawText with the player's name colored ("" = not mentioned)
 
     // Per-entry wrapped line cache (invalidated when layout/display/font parameters change).
     mutable std::vector<CachedWrappedLine> cachedWrappedLines;
@@ -114,7 +115,8 @@ public:
         double                              nowSec,
         ChatConfig const&                   cfg,
         std::string_view                    timestampPrefix = {},
-        HeadKeyResolver const&              headResolver    = {}
+        HeadKeyResolver const&              headResolver    = {},
+        std::string_view                    localName       = {}
     );
 
     // Push a single message directly (also used by tests / local notices).

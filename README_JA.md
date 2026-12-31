@@ -1,6 +1,6 @@
 # JavaChat
 
-**Android版** · [導入方法・対応環境](android/README.md#日本語) · [v1.2.5 ダウンロード](https://github.com/sh-ayu/JavaChat/releases/tag/v1.2.5)
+**Android版** · [導入方法・対応環境](android/README.md#日本語) · [v1.3.0 ダウンロード](https://github.com/sh-ayu/JavaChat/releases/tag/v1.3.0)
 
 [English README is here (README.md)](README.md)
 
@@ -89,6 +89,8 @@ lip install github.com/sh-ayu/JavaChat
    ├── JavaChat.dll
    ├── manifest.json
    ├── config.sample.json
+   ├── modmenu.json
+   ├── icon.png
    ├── LICENSE
    ├── README.md
    ├── README_JA.md
@@ -138,6 +140,8 @@ lip install github.com/sh-ayu/JavaChat
 
 ## 設定ファイル（`config.json`）
 
+[ModMenuBE](https://github.com/AFAlimru/ModMenuBE) が入っていれば、ゲーム内の設定画面（日本語・英語）から変更できます。必須ではありません。ModMenuBE やテキストエディタで保存した変更は、約 1 秒で自動的に反映されます（新しい `.ttf` フォントのみ再起動が必要）。
+
 `//` 行コメント、`/* ... */` ブロックコメント、末尾カンマ（JSONC）に対応しています。範囲外の値は安全な範囲へ自動クランプされ、書式が壊れている場合は `config.json.corrupt-<時刻>` へバックアップしたうえでデフォルトを再生成します。
 
 | キー | 既定値 | 説明 |
@@ -168,6 +172,8 @@ lip install github.com/sh-ayu/JavaChat
 | `font` | `"default"` | 内蔵フォント（`default`/`smooth`/`unicode`/`MinecraftTen`/`rune`/`SmoothSmall`）または `.ttf` パス／ファイル名 |
 | `clearHistoryOnWorldSwitch` | `true` | ワールド・サーバー切り替え時に履歴を消去 |
 | `chatHeads` | `true` | [ChatHeads](https://github.com/sh-ayu/ChatHeads) MOD が入っている場合にプレイヤーの頭を表示 |
+| `highlightMentions` | `true` | 新着発言の本文にある自分の名前だけを黄色で表示。`<名前>` 形式でない文では `@名前` だけが対象 |
+| `chatFilter` | `""` | 非表示にする本文の一部を縦棒で区切って指定（例：`広告&#124;spam`）。英字の大小と装飾コードは無視。受信済みの履歴は維持 |
 | `verboseLog` | `false` | 詳細ログを出力 |
 
 ---

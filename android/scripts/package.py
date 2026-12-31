@@ -12,7 +12,7 @@ target = (root / "src/Target.hpp").read_text(encoding="utf-8")
 [version] = re.findall(r'MinecraftVersion\[\] = "([0-9]+(?:\.[0-9]+){3})";', target)
 manifest = dict(type="preload-native", name="JavaChat", author="sh-ayu",
                 description="Java-style chat HUD and input bar. Bundles its UI resource pack.",
-                version="1.2.5", minecraft_versions=[version], entry=lib.name,
+                version="1.3.0", minecraft_versions=[version], entry=lib.name,
                 icon="icon.png", overwrite_files=["icon.png", "THIRD_PARTY_NOTICES.md"],
                 overwrite_folders=["resources/minecraft_resource_packs/JavaChatHud"])
 

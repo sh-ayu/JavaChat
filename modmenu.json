@@ -1,0 +1,375 @@
+{
+  "$schema": "https://raw.githubusercontent.com/AFAlimru/ModMenuBE/main/schema/modmenu.schema.json",
+  "authors": [
+    "sh-ayu"
+  ],
+  "license": "MIT",
+  "icon": "icon.png",
+  "badges": [
+    "client"
+  ],
+  "lip": "github.com/sh-ayu/JavaChat",
+  "links": {
+    "source": "https://github.com/sh-ayu/JavaChat"
+  },
+  "config": {
+    "files": [
+      {
+        "path": "config/config.json",
+        "hidden": [
+          "version"
+        ],
+        "restartRequired": false,
+        "sections": [
+          {
+            "title": {
+              "en_US": "General",
+              "ja_JP": "全般"
+            },
+            "options": [
+              {
+                "key": "enabled",
+                "label": {
+                  "en_US": "Enable JavaChat",
+                  "ja_JP": "JavaChatを有効にする"
+                },
+                "description": {
+                  "en_US": "Turn off to use the normal Bedrock chat.",
+                  "ja_JP": "オフにすると通常の統合版チャットに戻ります。"
+                }
+              },
+              {
+                "key": "overrideServerChatUi",
+                "label": {
+                  "en_US": "Override server chat UI",
+                  "ja_JP": "サーバーのチャットUIを上書き"
+                },
+                "description": {
+                  "en_US": "Keeps the JavaChat UI on top of server resource packs. Applies the next time packs are loaded, such as when joining a server.",
+                  "ja_JP": "サーバーのリソースパックよりJavaChatの画面を優先します。次にパックが読み込まれるとき（サーバー参加時など）から反映されます。"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Mentions and filter",
+              "ja_JP": "メンション・フィルター"
+            },
+            "options": [
+              {
+                "key": "highlightMentions",
+                "label": {
+                  "en_US": "Highlight mentions",
+                  "ja_JP": "自分の名前を強調"
+                },
+                "description": {
+                  "en_US": "Shows your name in yellow in new messages.",
+                  "ja_JP": "新着チャットに自分の名前が出たとき、名前の部分だけを黄色で表示します。"
+                }
+              },
+              {
+                "key": "chatFilter",
+                "label": {
+                  "en_US": "Hidden words",
+                  "ja_JP": "非表示にする言葉"
+                },
+                "description": {
+                  "en_US": "New messages containing one of these words are hidden. Separate words with |. Example: spam|promo",
+                  "ja_JP": "ここに書いた言葉を含む新着チャットを表示しません。複数あるときは | で区切ります。例: 広告|spam"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Size and position",
+              "ja_JP": "大きさと位置"
+            },
+            "options": [
+              {
+                "key": "width",
+                "label": {
+                  "en_US": "Width",
+                  "ja_JP": "幅"
+                },
+                "min": 120,
+                "max": 640,
+                "step": 5,
+                "format": "%.0f px"
+              },
+              {
+                "key": "closedHeight",
+                "label": {
+                  "en_US": "Height while closed",
+                  "ja_JP": "閉じているときの高さ"
+                },
+                "min": 24,
+                "max": 360,
+                "step": 2,
+                "format": "%.0f px"
+              },
+              {
+                "key": "openHeight",
+                "label": {
+                  "en_US": "Height while open",
+                  "ja_JP": "開いているときの高さ"
+                },
+                "min": 40,
+                "max": 480,
+                "step": 5,
+                "format": "%.0f px"
+              },
+              {
+                "key": "leftOffset",
+                "label": {
+                  "en_US": "Distance from the left",
+                  "ja_JP": "左端からの距離"
+                },
+                "min": 0,
+                "max": 240,
+                "step": 1,
+                "format": "%.0f px"
+              },
+              {
+                "key": "bottomOffset",
+                "label": {
+                  "en_US": "Distance from the bottom",
+                  "ja_JP": "下端からの距離"
+                },
+                "min": 18,
+                "max": 240,
+                "step": 1,
+                "format": "%.0f px"
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Text and background",
+              "ja_JP": "文字と背景"
+            },
+            "options": [
+              {
+                "key": "fontScale",
+                "label": {
+                  "en_US": "Text size",
+                  "ja_JP": "文字の大きさ"
+                },
+                "min": 0.5,
+                "max": 2,
+                "step": 0.05,
+                "format": "%.2f"
+              },
+              {
+                "key": "lineSpacing",
+                "label": {
+                  "en_US": "Line spacing",
+                  "ja_JP": "行間"
+                },
+                "min": 0,
+                "max": 8,
+                "step": 0.5,
+                "format": "%.1f"
+              },
+              {
+                "key": "textOpacity",
+                "label": {
+                  "en_US": "Text opacity",
+                  "ja_JP": "文字の不透明度"
+                },
+                "min": 0.1,
+                "max": 1,
+                "step": 0.05,
+                "format": "%.2f"
+              },
+              {
+                "key": "backgroundOpacity",
+                "label": {
+                  "en_US": "Background opacity",
+                  "ja_JP": "背景の不透明度"
+                },
+                "min": 0,
+                "max": 1,
+                "step": 0.05,
+                "format": "%.2f"
+              },
+              {
+                "key": "textShadow",
+                "label": {
+                  "en_US": "Text shadow",
+                  "ja_JP": "文字の影"
+                }
+              },
+              {
+                "key": "font",
+                "label": {
+                  "en_US": "Font",
+                  "ja_JP": "フォント"
+                },
+                "description": {
+                  "en_US": "default, smooth, unicode, MinecraftTen, rune, SmoothSmall, or a .ttf file name. A new .ttf needs a restart.",
+                  "ja_JP": "default / smooth / unicode / MinecraftTen / rune / SmoothSmall、または .ttf のファイル名。新しい .ttf はゲームの再起動が必要です。"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Messages",
+              "ja_JP": "メッセージ"
+            },
+            "options": [
+              {
+                "key": "fadeDelaySec",
+                "label": {
+                  "en_US": "Seconds before fading",
+                  "ja_JP": "消え始めるまでの秒数"
+                },
+                "min": 1,
+                "max": 120,
+                "step": 1,
+                "format": "%.0f"
+              },
+              {
+                "key": "fadeDurationSec",
+                "label": {
+                  "en_US": "Fade duration in seconds",
+                  "ja_JP": "消えるのにかかる秒数"
+                },
+                "description": {
+                  "en_US": "0 hides messages at once.",
+                  "ja_JP": "0にするとすぐに消えます。"
+                },
+                "min": 0,
+                "max": 10,
+                "step": 0.1,
+                "format": "%.1f"
+              },
+              {
+                "key": "maxHistoryMessages",
+                "label": {
+                  "en_US": "Messages kept in history",
+                  "ja_JP": "履歴に残す件数"
+                },
+                "min": 20,
+                "max": 5000,
+                "step": 10,
+                "format": "%d"
+              },
+              {
+                "key": "compactDuplicates",
+                "label": {
+                  "en_US": "Merge repeated messages",
+                  "ja_JP": "同じ発言をまとめる"
+                },
+                "description": {
+                  "en_US": "Shows repeated messages as one line with [xN].",
+                  "ja_JP": "続けて届いた同じ発言を1つにまとめ、[xN] と表示します。"
+                }
+              },
+              {
+                "key": "showTimestamps",
+                "label": {
+                  "en_US": "Show time",
+                  "ja_JP": "時刻を表示"
+                },
+                "description": {
+                  "en_US": "Adds [HH:MM] to new messages.",
+                  "ja_JP": "新着チャットの先頭に [時:分] を付けます。"
+                }
+              },
+              {
+                "key": "chatHeads",
+                "label": {
+                  "en_US": "Show player heads",
+                  "ja_JP": "プレイヤーの顔を表示"
+                },
+                "description": {
+                  "en_US": "Needs the ChatHeads mod.",
+                  "ja_JP": "ChatHeads MODが必要です。"
+                }
+              },
+              {
+                "key": "clearHistoryOnWorldSwitch",
+                "label": {
+                  "en_US": "Clear history when changing worlds",
+                  "ja_JP": "ワールド移動時に履歴を消す"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Controls",
+              "ja_JP": "操作"
+            },
+            "options": [
+              {
+                "key": "autoCloseOnSend",
+                "label": {
+                  "en_US": "Close chat after sending",
+                  "ja_JP": "送信後にチャットを閉じる"
+                }
+              },
+              {
+                "key": "clickToCopy",
+                "label": {
+                  "en_US": "Click to copy messages",
+                  "ja_JP": "クリックで発言をコピー"
+                }
+              },
+              {
+                "key": "clickToOpenUrl",
+                "label": {
+                  "en_US": "Click to open links",
+                  "ja_JP": "クリックでリンクを開く"
+                }
+              },
+              {
+                "key": "scrollStepLines",
+                "label": {
+                  "en_US": "Lines per wheel step",
+                  "ja_JP": "ホイール1回で動く行数"
+                },
+                "min": 1,
+                "max": 20,
+                "step": 1,
+                "format": "%d"
+              },
+              {
+                "key": "disableChatAnimations",
+                "label": {
+                  "en_US": "Turn off open and close animation",
+                  "ja_JP": "開閉アニメーションをなくす"
+                }
+              },
+              {
+                "key": "keepHudVisibleInChat",
+                "label": {
+                  "en_US": "Keep HUD visible in chat",
+                  "ja_JP": "チャット中もHUDを表示"
+                }
+              }
+            ]
+          },
+          {
+            "title": {
+              "en_US": "Troubleshooting",
+              "ja_JP": "不具合の調査"
+            },
+            "options": [
+              {
+                "key": "verboseLog",
+                "label": {
+                  "en_US": "Detailed log",
+                  "ja_JP": "詳しいログを出す"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

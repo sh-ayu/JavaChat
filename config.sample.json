@@ -26,5 +26,7 @@
   "chatHeads": true,
   "font": "default",
   "clearHistoryOnWorldSwitch": true,
+  "highlightMentions": true,
+  "chatFilter": "",
   "verboseLog": false
 }

@@ -194,7 +194,37 @@ std::string highlightFormattedMatches(
     if (formattedText.empty() || query.empty()) {
         return std::string(formattedText);
     }
+    return highlightFormattedSpans(
+        formattedText,
+        [query](std::string_view plain) {
+            std::vector<TextSpan> matches;
+            size_t                searchAt = 0;
+            while (searchAt + query.size() <= plain.size()) {
+                bool hit = true;
+                for (size_t j = 0; j < query.size(); ++j) {
+                    if (foldAsciiByte(plain[searchAt + j]) != foldAsciiByte(query[j])) {
+                        hit = false;
+                        break;
+                    }
+                }
+                if (hit) {
+                    matches.push_back({searchAt, searchAt + query.size()});
+                    searchAt += query.size();
+                } else {
+                    ++searchAt;
+                }
+            }
+            return matches;
+        },
+        highlightColorCode
+    );
+}
 
+std::string highlightFormattedSpans(
+    std::string_view                                               formattedText,
+    std::function<std::vector<TextSpan>(std::string_view)> const& findSpans,
+    char                                                           highlightColorCode
+) {
     std::string              plain;
     plain.reserve(formattedText.size());
     std::vector<size_t>      rawIdx;
@@ -226,33 +256,7 @@ std::string highlightFormattedMatches(
     }
     stateBeforeRaw[formattedText.size()] = curState;
 
-    if (plain.size() < query.size()) {
-        return std::string(formattedText);
-    }
-
-    struct Span {
-        size_t start;
-        size_t end;
-    };
-    std::vector<Span> matches;
-    size_t const      maxStart = plain.size() - query.size();
-    size_t            searchAt = 0;
-    while (searchAt <= maxStart) {
-        bool hit = true;
-        for (size_t j = 0; j < query.size(); ++j) {
-            if (foldAsciiByte(plain[searchAt + j]) != foldAsciiByte(query[j])) {
-                hit = false;
-                break;
-            }
-        }
-        if (hit) {
-            matches.push_back({searchAt, searchAt + query.size()});
-            searchAt += query.size();
-        } else {
-            ++searchAt;
-        }
-    }
-
+    std::vector<TextSpan> const matches = findSpans(plain);
     if (matches.empty()) {
         return std::string(formattedText);
     }
@@ -271,7 +275,7 @@ std::string highlightFormattedMatches(
         }
         rawCursor = rawPos;
 
-        if (!inHighlight && matchIdx < matches.size() && p == matches[matchIdx].start) {
+        if (!inHighlight && matchIdx < matches.size() && p == matches[matchIdx].first) {
             FormatState const& enterState = stateBeforeRaw[rawPos];
             appendSection(out, highlightColorCode);
             if (enterState.obf) appendSection(out, 'k');
@@ -283,7 +287,7 @@ std::string highlightFormattedMatches(
         out.push_back(formattedText[rawPos]);
         rawCursor = rawPos + 1;
 
-        if (inHighlight && p + 1 == matches[matchIdx].end) {
+        if (inHighlight && p + 1 == matches[matchIdx].second) {
             inHighlight = false;
             ++matchIdx;
             if (p + 1 < plain.size()) {

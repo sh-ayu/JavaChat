@@ -240,6 +240,54 @@ void testConfigFileSaveLoadAndCorruptBackup() {
     std::filesystem::remove_all(tmpDir, ec);
 }
 
+void testConfigMissingKeysAndWatcher() {
+    using namespace javachat;
+    auto            tmpDir = std::filesystem::temp_directory_path() / "javachat_test_watch";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+    auto path  = tmpDir / "config.json";
+    auto write = [&](std::string_view text) {
+        std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+        ofs << text;
+    };
+
+    // A 1.2.5 file lacks the new keys: values are kept, defaults are added on the next save.
+    write(R"({"version":3,"width":300.0,"showTimestamps":true})");
+    auto old = loadConfigFile(path);
+    CHECK(old.missingKeys && !old.migrated && !old.corrupted);
+    CHECK(saveConfigFile(path, old.config));
+    auto filled = loadConfigFile(path);
+    CHECK(!filled.missingKeys);
+    CHECK_NEAR(filled.config.width, 300.0f, 0.01f);
+    CHECK(filled.config.showTimestamps && filled.config.highlightMentions && filled.config.chatFilter.empty());
+
+    // Rewriting would drop comments or a mistyped value, so those files are left alone.
+    write("{\"version\":3, // note\n\"width\":300.0}");
+    CHECK(!loadConfigFile(path).missingKeys);
+    write(R"({"version":3,"width":"wide"})");
+    CHECK(!loadConfigFile(path).missingKeys);
+
+    ConfigFileWatcher watcher;
+    watcher.sync(path);
+    CHECK(!watcher.poll(path));
+    write(R"({"version":3,"width":310.0,"enabled":false})");
+    CHECK(!watcher.poll(path)); // first sight: may still be being written
+    CHECK(watcher.poll(path));
+    CHECK(!watcher.poll(path)); // reported once
+    write(R"({"version":3,"width":3)");
+    CHECK(!watcher.poll(path));
+    write(R"({"version":3,"width":320.0,"enabled":true,"font":"default"})");
+    CHECK(!watcher.poll(path)); // changed again between polls
+    CHECK(watcher.poll(path));
+    write(R"({"version":3})");
+    watcher.sync(path); // own save
+    CHECK(!watcher.poll(path));
+    CHECK(!watcher.poll(path));
+    std::filesystem::remove_all(tmpDir, ec);
+    CHECK(!watcher.poll(path));
+}
+
 void testFormatterStripAndUrls() {
     using namespace javachat;
     std::string colored = "\xC2\xA7" "a<Steve> \xC2\xA7" "lHello \xC2\xA7" "rworld!";
@@ -799,7 +847,20 @@ void testCommandSuggestions() {
     CHECK(applySuggestionToInput("/tp @e[type=z", "zombie") == "/tp @e[type=zombie");
     CHECK(applySuggestionToInput("/give @s minecraft:dia", "diamond") == "/give @s minecraft:diamond");
     CHECK(applySuggestionToInput("/give @s minecraft:dia", "minecraft:diamond") == "/give @s minecraft:diamond");
-    CHECK(applySuggestionToInput("hello @Al", "Alice") == "hello Alice");
+    CHECK(applySuggestionToInput("hello @Al", "Alice") == "hello @Alice"); // the typed "@" stays
+    CHECK(applySuggestionToInput("@", "Alice") == "@Alice");
+    CHECK(applySuggestionToInput("@Alice", "Alice") == "@Alice");
+    CHECK(applySuggestionToInput("@al", "@allies") == "@allies"); // no double "@"
+    CHECK(applySuggestionToInput("/tell @", "@a") == "/tell @a");
+    CHECK(computeInlineGhostSuffix("hello @Al", "Alice") == "ice");
+    {
+        CommandSuggestionState mention;
+        mention.syncFromBedrock("hi @", {"Alice", "Bob"});
+        auto first = mention.applyByTab(1);
+        CHECK(first && first->newText == "hi @Alice");
+        auto second = mention.applyByTab(1);
+        CHECK(second && second->newText == "hi @Bob");
+    }
 
     // computeInlineGhostSuffix.
     CHECK(computeInlineGhostSuffix("/game", "gamemode") == "mode");
@@ -1485,10 +1546,65 @@ void testLocateCopy() {
     CHECK(!locateCoordinates("Meet at 1, 2, 3", biome, true));
 }
 
+static void testMessageRules() {
+    using namespace javachat;
+    ChatConfig cfg;
+    CHECK(parseConfigJson("{}", cfg));
+    CHECK(cfg.highlightMentions && cfg.chatFilter.empty());
+    cfg.chatFilter = " spam | |広告";
+    ChatConfig saved;
+    CHECK(parseConfigJson(serializeConfigJson(cfg), saved));
+    CHECK(saved.highlightMentions && saved.chatFilter == cfg.chatFilter);
+    ChatHistory history;
+    std::vector<GuiMessageSnapshot> msgs{
+        {"<Alex> hello"}, {"<Bob> @aLeX!"}, {"Alex_2"}, {"<Bob> SP§aAM"}, {"広告です"}};
+    auto sync = [&] { return history.syncFromGuiMessages(msgs, 1, saved, {}, {}, "Alex"); };
+    CHECK(sync() == 3);
+    CHECK(history.size() == 3);
+    CHECK(history.entries()[0].mentionText.empty() && history.entries()[2].mentionText.empty());
+    CHECK(history.entries()[1].mentionText == "<Bob> §e@aLeX§r!");
+    CHECK(sync() == 0);
+    msgs.push_back({"<Bob> Alexさん"});
+    CHECK(sync() == 1 && history.entries().back().mentionText == "<Bob> §eAlex§rさん");
+    for (bool open : {true, false}) {
+        auto v = history.buildView(543,244,open,1,saved,[](std::string_view s){return float(s.size());});
+        CHECK(v.lines.size()==4 && v.lines.back().text.find("§eAlex") != std::string::npos);
+    }
+    CHECK(history.entries()[1].rawText == "<Bob> @aLeX!");
+
+    // Own message mentioning yourself, as typed in a single-player world.
+    ChatHistory self;
+    std::vector<GuiMessageSnapshot> own{{"<rta7tas> @rta7tas"}};
+    CHECK(self.syncFromGuiMessages(own, 1, saved, {}, {}, "rta7tas") == 1);
+    CHECK(self.entries().back().mentionText == "<rta7tas> §e@rta7tas"); // the sender part stays as it is
+    CHECK(self.entries().back().plainText == "<rta7tas> @rta7tas");
+    CHECK(self.syncFromGuiMessages(own, 1, saved, {}, {}, "rta7tas") == 0);
+
+    // Existing colors continue after the name; repeats are merged and stay colored.
+    own = {{"<Bob> §chey @rta7tas come"}, {"<Bob> §chey @rta7tas come"}};
+    ChatHistory colored;
+    CHECK(colored.syncFromGuiMessages(own, 1, saved, {}, {}, "rta7tas") == 2);
+    CHECK(colored.size() == 1 && colored.entries().back().repeatCount == 2);
+    CHECK(colored.entries().back().mentionText == "<Bob> §chey §e@rta7tas§r§c come");
+
+    // Notices and servers with their own chat format: only "@name" counts.
+    own = {{"rta7tas joined the game"}, {"[Lv5] rta7tas: hi"}, {"[Lv5] Bob: @rta7tas hi"}, {"<Bob> @rta7tas2"}};
+    ChatHistory server;
+    CHECK(server.syncFromGuiMessages(own, 1, saved, {}, {}, "rta7tas") == 4);
+    CHECK(server.entries()[0].mentionText.empty() && server.entries()[1].mentionText.empty());
+    CHECK(server.entries()[2].mentionText == "[Lv5] Bob: §e@rta7tas§r hi");
+    CHECK(server.entries()[3].mentionText.empty());
+    saved.highlightMentions = false;
+    ChatHistory off;
+    CHECK(off.syncFromGuiMessages(own, 1, saved, {}, {}, "rta7tas") == 4 && off.entries()[2].mentionText.empty());
+}
+
 int main() {
+    testMessageRules();
     testLocateCopy();
     testConfigParseAndRoundTrip();
     testConfigFileSaveLoadAndCorruptBackup();
+    testConfigMissingKeysAndWatcher();
     testFormatterStripAndUrls();
     testFormatterWrapAndFormattingCarryOver();
     testHistorySyncOverlapAndCompact();

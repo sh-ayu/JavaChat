@@ -52,7 +52,7 @@ public:
     std::string             describeHelp() const;
     bool                    toggleEnabled();
     void                    clearHistory();
-    bool                    reloadConfig(std::string& messageOut);
+    bool                    reloadConfig(std::string& messageOut, bool refreshFont = true);
     void                    resetConfig();
     float                   setWidth(float width);
     std::pair<float, float> setHeight(float closedH, float openH);
@@ -96,6 +96,7 @@ private:
     void clearInputSelectionStateLocked() noexcept;
     void showToastLocked(std::string text, double nowSec);
     void saveConfigLocked() noexcept;
+    void pollConfigFile() noexcept;
 
     std::shared_ptr<ll::mod::NativeMod> mSelf;
     std::filesystem::path               mConfigPath;
@@ -118,6 +119,8 @@ private:
 
     std::mutex                      mMutex;
     ChatConfig                      mConfig;
+    ConfigFileWatcher               mConfigWatcher;
+    double                          mNextConfigPollSec = 0.0; // render thread only
     ChatHistory                     mHistory;
     ChatViewLayout                  mLastView;
     CommandSuggestionState          mSuggestions;

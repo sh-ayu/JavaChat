@@ -35,6 +35,8 @@ $requiredFiles = @(
     (Join-Path $repoRoot "manifest.json"),
     (Join-Path $repoRoot "tooth.json"),
     (Join-Path $repoRoot "config.sample.json"),
+    (Join-Path $repoRoot "modmenu.json"),
+    (Join-Path $repoRoot "assets\icon.png"),
     (Join-Path $repoRoot "LICENSE"),
     (Join-Path $repoRoot "README.md"),
     (Join-Path $repoRoot "README_JA.md"),
@@ -67,6 +69,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stageMod "docs") | Out-Nul
 Copy-Item (Join-Path $binDir "JavaChat.dll")        -Destination $stageMod -Force
 Copy-Item (Join-Path $repoRoot "manifest.json")     -Destination $stageMod -Force
 Copy-Item (Join-Path $repoRoot "config.sample.json") -Destination $stageMod -Force
+Copy-Item (Join-Path $repoRoot "modmenu.json")      -Destination $stageMod -Force
+Copy-Item (Join-Path $repoRoot "assets\icon.png")   -Destination $stageMod -Force
 Copy-Item (Join-Path $repoRoot "LICENSE")           -Destination $stageMod -Force
 Copy-Item (Join-Path $repoRoot "README.md")         -Destination $stageMod -Force
 Copy-Item (Join-Path $repoRoot "README_JA.md")      -Destination $stageMod -Force

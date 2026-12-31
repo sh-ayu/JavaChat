@@ -246,6 +246,11 @@ size_t findSubTokenStart(
     }
     std::string_view cur = input.substr(span.startByte, span.endByte - span.startByte);
 
+    // Bedrock suggests a bare player name for "@name" in a plain message; keep the typed "@".
+    if (!span.isSlashCommand && cur.starts_with('@') && !suggestionToken.starts_with('@')) {
+        return span.startByte + 1;
+    }
+
     auto hasSelectorDelim = [](std::string_view s) noexcept {
         return s.find_first_of("[{,=") != std::string_view::npos;
     };

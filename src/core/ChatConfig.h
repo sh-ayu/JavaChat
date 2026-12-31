@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -37,6 +39,8 @@ struct ChatConfig {
     std::string font                      = "default";
     bool        clearHistoryOnWorldSwitch = true;
     bool        chatHeads                 = true; // draw player heads when the ChatHeads mod is installed
+    bool        highlightMentions = true;
+    std::string chatFilter;
     bool        verboseLog                = false;
 };
 
@@ -45,6 +49,8 @@ struct ConfigLoadResult {
     bool        existed         = false;
     bool        corrupted       = false;
     bool        migrated        = false;
+    // Valid file without some current settings. Not set when rewriting would lose comments or invalid values.
+    bool        missingKeys     = false;
     bool        readError       = false;
     bool        backupSucceeded = false;
     std::string warning;
@@ -72,5 +78,26 @@ ConfigLoadResult loadConfigFile(std::filesystem::path const& path);
 
 // Crash-safe atomic write (.tmp + replace).
 bool saveConfigFile(std::filesystem::path const& path, ChatConfig const& cfg);
+
+// Detects edits of the config file by other programs (ModMenuBE, a text editor).
+class ConfigFileWatcher {
+public:
+    // Take the current file as already loaded.
+    void sync(std::filesystem::path const& path) noexcept;
+    // True once per external change, after two consecutive polls saw the same state,
+    // so that a file still being written is not read.
+    bool poll(std::filesystem::path const& path) noexcept;
+
+private:
+    struct Stamp {
+        std::filesystem::file_time_type time{};
+        std::uintmax_t                  size = 0;
+        bool operator==(Stamp const&) const = default;
+    };
+    static std::optional<Stamp> stampOf(std::filesystem::path const& path) noexcept;
+
+    std::optional<Stamp> mKnown;
+    std::optional<Stamp> mPending;
+};
 
 } // namespace javachat

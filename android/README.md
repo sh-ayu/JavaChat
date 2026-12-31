@@ -1,6 +1,6 @@
 # JavaChat for Android
 
-[日本語](#日本語) · [Download v1.2.5](https://github.com/sh-ayu/JavaChat/releases/tag/v1.2.5)
+[日本語](#日本語) · [Download v1.3.0](https://github.com/sh-ayu/JavaChat/releases/tag/v1.3.0)
 
 Java-style chat for **Minecraft Bedrock 1.26.71.1**, **Android ARM64**, and **LeviLauncher**. Tested on XIG04. No LeviLamina installation is needed.
 
@@ -16,7 +16,7 @@ If chat disappears or the game fails to start, disable JavaChat in LeviLauncher 
 
 **Minecraft 統合版 1.26.71.1・Android ARM64・LeviLauncher** 対応。XIG04 で動作確認済みです。LeviLamina は不要です。
 
-1. [Android 版リリース](https://github.com/sh-ayu/JavaChat/releases/tag/v1.2.5)から `.mcmod` をダウンロードします。
+1. [Android 版リリース](https://github.com/sh-ayu/JavaChat/releases/tag/v1.3.0)から `.mcmod` をダウンロードします。
 2. LeviLauncher にインポートし、1.26.71.1 のプロファイルで JavaChat を有効にします。UI パックは同梱しています。以前に手動で追加した JavaChat のパックは解除してください。
 3. ゲームを再起動します。コマンドを使えるワールドでチャットを開き、`/g` と入力して候補をタップします。
 

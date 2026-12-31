@@ -7,6 +7,48 @@
 namespace javachat {
 namespace {
 
+bool blocked(std::string_view text, std::string_view filters) {
+    while (!filters.empty()) {
+        auto end = filters.find('|');
+        auto term = filters.substr(0, end);
+        auto start = term.find_first_not_of(" \t\r\n");
+        if (start != term.npos && containsIgnoreCaseAscii(text, term.substr(start, term.find_last_not_of(" \t\r\n") - start + 1))) return true;
+        if (end == filters.npos) break;
+        filters.remove_prefix(end + 1);
+    }
+    return false;
+}
+
+// Start of the message body when the text is "<sender> body", otherwise 0.
+size_t bodyStart(std::string_view plain) {
+    if (!plain.starts_with("<")) return 0;
+    auto const end = plain.find("> ");
+    return end == plain.npos ? 0 : end + 2;
+}
+
+// Ranges of the player's name (with a leading "@"). Without a "<sender>" part the sender cannot be told from the
+// body, so only "@name" counts there; otherwise every own message and join notice on such servers would match.
+std::vector<TextSpan> mentionSpans(std::string_view plain, std::string_view name) {
+    std::vector<TextSpan> spans;
+    if (name.empty()) return spans;
+    auto word = [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+    };
+    size_t const body = bodyStart(plain);
+    for (size_t i = body; i + name.size() <= plain.size();) {
+        size_t const end = i + name.size();
+        bool const   at  = i > body && plain[i - 1] == '@';
+        if ((!at && body == 0) || (i > body && word(plain[i - 1])) || (end < plain.size() && word(plain[end]))
+            || !containsIgnoreCaseAscii(plain.substr(i, name.size()), name)) {
+            ++i;
+            continue;
+        }
+        spans.push_back({at ? i - 1 : i, end});
+        i = end;
+    }
+    return spans;
+}
+
 bool sameMessageIdentity(GuiMessageSnapshot const& a, GuiMessageSnapshot const& b) noexcept {
     return a.messageType == b.messageType && a.fullText == b.fullText;
 }
@@ -16,7 +58,7 @@ std::string buildDisplayText(ChatEntry const& e, ChatConfig const& cfg) {
     if (cfg.showTimestamps && !e.timestampText.empty()) {
         out += e.timestampText;
     }
-    out += e.rawText;
+    out += e.mentionText.empty() ? e.rawText : e.mentionText;
     if (cfg.compactDuplicates && e.repeatCount > 1) {
         out += " \xC2\xA7" "7[x" + std::to_string(e.repeatCount) + "]";
     }
@@ -228,7 +270,8 @@ size_t ChatHistory::syncFromGuiMessages(
     double                              nowSec,
     ChatConfig const&                   cfg,
     std::string_view                    timestampPrefix,
-    HeadKeyResolver const&              headResolver
+    HeadKeyResolver const&              headResolver,
+    std::string_view                    localName
 ) {
     if (current.empty()) {
         mLastGuiSnapshot.clear();
@@ -307,8 +350,26 @@ size_t ChatHistory::syncFromGuiMessages(
 
     size_t added = 0;
     for (size_t i = startNew; i < currN; ++i) {
+        // Keep the complete source snapshot below, even when a line is filtered.
+        if (!cfg.chatFilter.empty()) {
+            auto const plain = stripFormatting(current[i].fullText);
+            if (blocked(std::string_view(plain).substr(bodyStart(plain)), cfg.chatFilter)) continue;
+        }
         std::string headKey = headResolver ? headResolver(current[i]) : std::string{};
         pushMessage(current[i].fullText, nowSec, cfg, current[i].messageType, timestampPrefix, headKey);
+        if (!current[i].fullText.empty()) {
+            auto& entry = mEntries.back();
+            entry.mentionText.clear();
+            if (cfg.highlightMentions && !localName.empty()) {
+                bool found       = false;
+                auto highlighted = highlightFormattedSpans(entry.rawText, [&](std::string_view plain) {
+                    auto spans = mentionSpans(plain, localName);
+                    found      = !spans.empty();
+                    return spans;
+                });
+                if (found) entry.mentionText = std::move(highlighted);
+            }
+        }
         ++added;
     }
 

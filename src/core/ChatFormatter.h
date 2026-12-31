@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace javachat {
@@ -36,6 +37,17 @@ std::string highlightFormattedMatches(
     std::string_view formattedText,
     std::string_view query,
     char             highlightColorCode = 'e'
+);
+
+// Byte range [first, second) in the plain text.
+using TextSpan = std::pair<size_t, size_t>;
+
+// Color the ranges returned by `findSpans(plain)` (sorted, not overlapping) and restore the original formatting
+// after each. Returns the text unchanged when there are none.
+std::string highlightFormattedSpans(
+    std::string_view                                               formattedText,
+    std::function<std::vector<TextSpan>(std::string_view)> const& findSpans,
+    char                                                           highlightColorCode = 'e'
 );
 
 struct UrlSpan {

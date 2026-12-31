@@ -299,3 +299,6 @@ LocalPlayer tick copies player name at 0xB40 (same build as Neat Android) once p
 ## Android 1.0.0
 User confirmed 0.2.16 on XIG04. The Android release keeps its native binary and UI files byte-for-byte, updating only the two manifests. Tag android-v1.0.0 on android-port. Windows versions are independent. ARM64 rebuild, 458 core tests, host and package checks passed.
 SHA-256 JavaChat-Android-1.0.0.mcmod c5a1afea5f3ee9a37dd0088245dde66e4460419fad7f2338fa8b12fc8a2fd72d
+
+## 1.3.0
+Windows feature release (ModMenuBE page, name highlight, chat filter). The Android package keeps the 1.2.5 native binary and UI files byte-for-byte and only updates the manifest version, because lip.toml has one version for both platforms. The shared core changes are not in that binary.

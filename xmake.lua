@@ -55,7 +55,7 @@ target("JavaChat")
     add_rules("@levibuildscript/modpacker", {
         modName = "JavaChat",
         modFile = "JavaChat.dll",
-        modVersion = "1.2.5",
+        modVersion = "1.3.0",
         modPlatform = "client"
     })
     add_files("src/core/*.cpp", "src/mod/*.cpp")
@@ -71,6 +71,10 @@ target("JavaChat")
         add_shflags("/PDBALTPATH:%_PDB%", {force = true})
     end
     after_build(function (target)
+        -- ModMenuBE settings page and its icon.
+        local out = path.join(os.projectdir(), "bin", "JavaChat")
+        os.cp(path.join(os.projectdir(), "modmenu.json"), path.join(out, "modmenu.json"))
+        os.cp(path.join(os.projectdir(), "assets", "icon.png"), path.join(out, "icon.png"))
         -- Bundle the companion lightweight JSON-UI resource pack alongside the mod output.
         -- LeviLamina's InitPacksHook automatically registers <modDir>/resource_packs/.
         local src = path.join(os.projectdir(), "resource_packs", "JavaChatUI")

@@ -517,6 +517,8 @@ bool parseConfigJson(std::string_view jsonText, ChatConfig& outConfig, std::stri
             else if (key == "chatHeads") readBool(cfg.chatHeads);
             else if (key == "font") readString(cfg.font);
             else if (key == "clearHistoryOnWorldSwitch") readBool(cfg.clearHistoryOnWorldSwitch);
+            else if (key == "highlightMentions") readBool(cfg.highlightMentions);
+            else if (key == "chatFilter") readString(cfg.chatFilter);
             else if (key == "verboseLog") readBool(cfg.verboseLog);
 
             if (p.consume(',')) {
@@ -600,9 +602,27 @@ std::string serializeConfigJson(ChatConfig const& rawCfg) {
         << "  \"chatHeads\": " << b(cfg.chatHeads) << ",\n"
         << "  \"font\": \"" << escapeJsonString(cfg.font) << "\",\n"
         << "  \"clearHistoryOnWorldSwitch\": " << b(cfg.clearHistoryOnWorldSwitch) << ",\n"
+        << "  \"highlightMentions\": " << b(cfg.highlightMentions) << ",\n"
+        << "  \"chatFilter\": \"" << escapeJsonString(cfg.chatFilter) << "\",\n"
         << "  \"verboseLog\": " << b(cfg.verboseLog) << "\n"
         << "}\n";
     return oss.str();
+}
+
+// Key names of a JSON object that already parsed successfully.
+static std::vector<std::string> topLevelKeys(std::string_view json) {
+    if (json.starts_with("\xEF\xBB\xBF")) json.remove_prefix(3);
+    std::vector<std::string> keys;
+    JsonParser               p{json, 0};
+    if (!p.consume('{')) return keys;
+    std::string key;
+    std::string val;
+    char        kind = 0;
+    while (p.parseString(key) && p.consume(':') && p.parseRawValue(val, kind)) {
+        keys.push_back(key);
+        if (!p.consume(',')) break;
+    }
+    return keys;
 }
 
 ConfigLoadResult loadConfigFile(std::filesystem::path const& path) {
@@ -684,7 +704,46 @@ ConfigLoadResult loadConfigFile(std::filesystem::path const& path) {
     }
     res.config  = parsed;
     res.warning = std::move(warn);
+    if (res.warning.empty() && content.find("//") == std::string::npos && content.find("/*") == std::string::npos) {
+        auto const present = topLevelKeys(content);
+        for (auto const& key : topLevelKeys(serializeConfigJson(ChatConfig{}))) {
+            if (std::find(present.begin(), present.end(), key) == present.end()) {
+                res.missingKeys = true;
+                break;
+            }
+        }
+    }
     return res;
+}
+
+std::optional<ConfigFileWatcher::Stamp> ConfigFileWatcher::stampOf(std::filesystem::path const& path) noexcept {
+    std::error_code ec;
+    Stamp           stamp;
+    stamp.time = std::filesystem::last_write_time(path, ec);
+    if (ec) return std::nullopt;
+    stamp.size = std::filesystem::file_size(path, ec);
+    if (ec) return std::nullopt;
+    return stamp;
+}
+
+void ConfigFileWatcher::sync(std::filesystem::path const& path) noexcept {
+    mKnown = stampOf(path);
+    mPending.reset();
+}
+
+bool ConfigFileWatcher::poll(std::filesystem::path const& path) noexcept {
+    auto const now = stampOf(path);
+    if (!now || now == mKnown) {
+        mPending.reset();
+        return false;
+    }
+    if (now != mPending) {
+        mPending = now;
+        return false;
+    }
+    mKnown = now;
+    mPending.reset();
+    return true;
 }
 
 bool saveConfigFile(std::filesystem::path const& path, ChatConfig const& cfg) {

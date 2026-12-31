@@ -347,7 +347,7 @@ bool JavaChatMod::load() {
             "JavaChat: corrupt config ({}) could not be backed up; keeping original file untouched and using defaults in memory",
             loaded.warning
         );
-    } else if (!loaded.existed || loaded.corrupted || loaded.migrated) {
+    } else if (!loaded.existed || loaded.corrupted || loaded.migrated || loaded.missingKeys) {
         if (loaded.corrupted) {
             mSelf->getLogger().warn(
                 "JavaChat: corrupt config backed up ({}); writing defaults to {}",
@@ -368,6 +368,11 @@ bool JavaChatMod::load() {
     }
     if (!loaded.readError && !loaded.corrupted && !loaded.warning.empty()) {
         mSelf->getLogger().warn("JavaChat: config warnings: {}", loaded.warning);
+    }
+
+    {
+        std::lock_guard lock(mMutex);
+        mConfigWatcher.sync(mConfigPath);
     }
 
     // Initialize font manager and stage custom TTF (if configured) before Bedrock registers packs.
@@ -647,11 +652,43 @@ void JavaChatMod::saveConfigLocked() noexcept {
         if (!mConfigPath.empty() && !saveConfigFile(mConfigPath, mConfig) && mSelf) {
             mSelf->getLogger().warn("JavaChat: failed to save config to {}", mConfigPath.string());
         }
+        mConfigWatcher.sync(mConfigPath);
+    } catch (...) {
+    }
+}
+
+// Applies edits made to config.json by ModMenuBE or a text editor. Runs on every screen, also while
+// the overlay is disabled, so that it can be switched back on.
+void JavaChatMod::pollConfigFile() noexcept {
+    try {
+        if (mShutdown.load(std::memory_order_relaxed)) return;
+        double const nowSec = steadyNowSec();
+        if (nowSec < mNextConfigPollSec) return;
+        mNextConfigPollSec = nowSec + 0.5;
+        {
+            std::lock_guard lock(mMutex);
+            if (!mConfigWatcher.poll(mConfigPath)) return;
+        }
+        std::string message;
+        bool const  ok = reloadConfig(message, false);
+        if (!mSelf) return;
+        if (ok) {
+            bool mentionsOn = false;
+            bool filterOn   = false;
+            {
+                std::lock_guard lock(mMutex);
+                mentionsOn = mConfig.highlightMentions;
+                filterOn   = !mConfig.chatFilter.empty();
+            }
+            mSelf->getLogger().info("{} (highlightMentions={}, chatFilter={})", message, mentionsOn, filterOn ? "set" : "empty");
+        }
+        else mSelf->getLogger().warn("{}", message);
     } catch (...) {
     }
 }
 
 void JavaChatMod::onBeforeUiRender(ll::event::render::BeforeUIRenderEvent& event) noexcept {
+    pollConfigFile();
     renderChatLayer(event, true);
 }
 
@@ -785,7 +822,12 @@ void JavaChatMod::renderChatLayer(ll::event::render::UIRenderEvent& event, bool 
                     return ChatHeadsBridge::instance().resolve(s.messageType, s.username, s.authorXuid, s.fullText);
                 };
             }
-            mHistory.syncFromGuiMessages(incoming, nowSec, cfg, tsPrefix, headResolver);
+            std::string localName;
+            if (cfg.highlightMentions) {
+                localName = raw(player->mName);
+                if (localName.empty()) localName = player->getRealName();
+            }
+            mHistory.syncFromGuiMessages(incoming, nowSec, cfg, tsPrefix, headResolver, localName);
         };
 
         // Fast-check enabled/sync/closed-visibility before touching fonts or layout.
@@ -1761,7 +1803,13 @@ void JavaChatMod::clearHistory() {
     mDraggingScrollbar = false;
 }
 
-bool JavaChatMod::reloadConfig(std::string& messageOut) {
+bool JavaChatMod::reloadConfig(std::string& messageOut, bool refreshFont) {
+    ChatConfig before;
+    {
+        std::lock_guard lock(mMutex);
+        mConfigWatcher.sync(mConfigPath);
+        before = mConfig;
+    }
     auto loaded = loadConfigFile(mConfigPath);
     if (loaded.readError) {
         messageOut = "JavaChat: failed to read config.json (" + loaded.warning + "); kept current settings";
@@ -1777,7 +1825,9 @@ bool JavaChatMod::reloadConfig(std::string& messageOut) {
     }
     std::string fontMsg;
     bool        isCustom = false;
-    bool        fontOk   = ChatFontManager::instance().prepareFontSpec(loaded.config.font, fontMsg, isCustom);
+    // Re-staging a custom font reads and hashes the file, so skip it when another setting changed.
+    bool        fontOk   = (!refreshFont && loaded.config.font == before.font)
+                        || ChatFontManager::instance().prepareFontSpec(loaded.config.font, fontMsg, isCustom);
     if (!fontOk) {
         std::string dummyMsg;
         bool        dummyCustom = false;
